@@ -100,6 +100,10 @@ const MAX_CHUNKS_PER_KB = 20_000;
 const PAGE = 400;
 const MAX_OUTLINE_LINES = 100;
 const EMBED_BATCH = 32;
+/** Indexing may wait this long for one batch of vectors. */
+const EMBED_INDEX_TIMEOUT_MS = 120_000;
+/** A search waits this long IN TOTAL for the meaning-based part (all bases); after that it answers with keywords only. */
+const SEARCH_EMBED_BUDGET_MS = Math.max(500, Number(process.env.KB_SEARCH_EMBED_BUDGET_MS) || 4_000);
 /** A failed import stays visible on the Knowledge page this long, then disappears by itself. */
 const JOB_ERROR_TTL_MS = 6 * 3_600_000;
 
@@ -333,19 +337,21 @@ export class KnowledgeService {
 
   private async defaultEmbedModel(provider: string): Promise<string> {
     const info = await this.providers.get(provider).catch(() => null);
+    // a provider of type "embeddings" carries its embedding model in `model`
+    if (info?.type === 'embeddings' && info.model) return info.model;
     return info?.kind === 'ollama' ? 'nomic-embed-text' : 'text-embedding-3-small';
   }
 
   // --------------------------------------------------------- embeddings
 
   /** Vectors for a list of texts from a provider's OpenAI-style /embeddings endpoint. */
-  async embed(provider: string, model: string, texts: string[]): Promise<number[][]> {
+  async embed(provider: string, model: string, texts: string[], timeoutMs = EMBED_INDEX_TIMEOUT_MS): Promise<number[][]> {
     const ep = await this.providers.embeddingEndpoint(provider, model);
     const res = await fetch(ep.url, {
       method: 'POST',
       headers: { ...ep.headers, 'content-type': 'application/json' },
       body: JSON.stringify({ model: ep.model, input: texts }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const body = await res.text();
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${body.slice(0, 200)}`);
@@ -677,6 +683,8 @@ export class KnowledgeService {
     const picked: { kb: string; row: Row; score: number; chunkId: string }[] = [];
     let note: string | undefined;
     const queryVectors = new Map<string, Float32Array | null>(); // one embedding call per provider+model, not per base
+    const failedKeys = new Map<string, string>(); // a provider+model that failed in this search is not asked again
+    const deadline = Date.now() + SEARCH_EMBED_BUDGET_MS;
     for (const kb of bases) {
       const loaded = await this.load(kb.id);
       if (!loaded.rows.length) continue;
@@ -684,8 +692,11 @@ export class KnowledgeService {
       if (kb.embedProvider && kb.embedModel && loaded.vectors.some(Boolean)) {
         const key = `${kb.embedProvider}/${kb.embedModel}`;
         try {
+          if (failedKeys.has(key)) throw new Error(failedKeys.get(key));
           if (!queryVectors.has(key)) {
-            const [qv] = await this.embed(kb.embedProvider, kb.embedModel, [q]);
+            const left = deadline - Date.now();
+            if (left <= 0) throw new Error('the time for meaning-based search ran out');
+            const [qv] = await this.embed(kb.embedProvider, kb.embedModel, [q], left);
             queryVectors.set(key, qv ? decodeVector(encodeVector(qv)) : null);
           }
           const qv = queryVectors.get(key);
@@ -693,8 +704,10 @@ export class KnowledgeService {
           const first = loaded.vectors.find(Boolean);
           if (qv && first && qv.length === first.length) lists.push(topBySimilarity(qv, loaded.vectors, limit * 3));
         } catch (e) {
-          note = 'Semantic search was unavailable right now; showing keyword matches.';
-          this.logger.warn(`query embedding failed: ${(e as Error).message.slice(0, 120)}`);
+          const why = (e as Error).message.slice(0, 120);
+          failedKeys.set(key, why);
+          note = `Semantic search is off right now (${kb.embedProvider} / ${kb.embedModel}: ${why}); showing keyword matches.`;
+          this.logger.warn(`query embedding failed: ${why}`);
         }
       }
       for (const sc of fuseRanks(lists, limit)) picked.push({ kb: kb.name, row: loaded.rows[sc.idx]!, score: sc.score, chunkId: loaded.rows[sc.idx]!.chunkId });

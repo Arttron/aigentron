@@ -159,7 +159,10 @@ export function KnowledgePage() {
     };
   }, [chunkingKey, sample]);
 
-  const embedders = providers.filter((p) => p.kind !== 'anthropic' && p.kind !== 'codex' && p.authMode !== 'oauth-token');
+  // providers of type "embeddings" first
+  const embedders = providers
+    .filter((p) => p.kind !== 'anthropic' && p.kind !== 'codex' && p.authMode !== 'oauth-token')
+    .sort((a, b) => Number(b.type === 'embeddings') - Number(a.type === 'embeddings'));
 
   return (
     <>
@@ -457,6 +460,7 @@ export function KnowledgePage() {
                 {embedders.map((p) => (
                   <option key={p.name} value={p.name}>
                     {p.name}
+                    {p.type === 'embeddings' ? ` (embeddings${p.model ? ` · ${p.model}` : ''})` : ''}
                   </option>
                 ))}
               </select>

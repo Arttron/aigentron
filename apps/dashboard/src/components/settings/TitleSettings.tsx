@@ -16,7 +16,7 @@ export function TitleSettings() {
       .then(([c, p]) => {
         setCfg(c);
         setSaved(c);
-        setProviders(p);
+        setProviders(p.filter((x) => x.type !== 'embeddings'));
       })
       .catch((e) => setMsg({ ok: false, text: (e as Error).message }));
   }, []);

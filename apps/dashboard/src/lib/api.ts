@@ -288,6 +288,8 @@ export interface ProviderInfo {
   name: string;
   /** Upstream family → LiteLLM backend. */
   kind: ProviderKind;
+  /** What the provider is for: chat (agents, chat) or embeddings (knowledge-base vectors; `model` is the embedding model). */
+  type: ProviderType;
   baseUrl: string | null;
   /** Optional default model — agents may override with their own. */
   model: string;
@@ -300,8 +302,11 @@ export interface ProviderInfo {
   updatedAt: string;
 }
 
+export type ProviderType = 'chat' | 'embeddings';
+
 export type ProviderInput = {
   kind?: ProviderKind;
+  type?: ProviderType;
   baseUrl?: string;
   model?: string;
   authMode?: ProviderAuthMode;
@@ -862,6 +867,8 @@ export const api = {
 
   createTask: (body: { prompt: string; title?: string; agentName?: string; attachments?: string[]; autostart?: boolean; parentId?: string; references?: string[]; project?: string; kind?: 'task' | 'ask' }) =>
     request<Task>('POST', '/tasks', { body }),
+  /** "Save as a decision" from a project's chat: appends to the project's memory/decisions.md. */
+  saveDecision: (body: { project?: string; text: string; taskId?: string }) => request<{ ok: boolean; message: string }>('POST', '/workspace/decision', { body }),
   providerLogin: (name: string) => request<LoginStatus>('GET', `/providers/${e(name)}/login`),
   providerLoginStart: (name: string) => request<LoginView>('POST', `/providers/${e(name)}/login/start`),
   providerLoginCode: (name: string, code: string) => request<LoginView>('POST', `/providers/${e(name)}/login/code`, { body: { code } }),

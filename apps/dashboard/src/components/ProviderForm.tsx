@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, type ProviderInfo, type ProviderKind, type ProviderAuthMode } from '@/lib/api';
+import { api, type ProviderInfo, type ProviderKind, type ProviderType, type ProviderAuthMode } from '@/lib/api';
 import { Field, Row, Button, Muted, ErrorText } from '@/components/ui';
 import { ProviderSignIn } from './ProviderSignIn';
 import styles from './ProviderForm.module.css';
@@ -7,6 +7,7 @@ import styles from './ProviderForm.module.css';
 export interface ProviderFormValues {
   name: string;
   kind: ProviderKind;
+  type: ProviderType;
   baseUrl: string;
   model: string;
   authMode: ProviderAuthMode;
@@ -52,6 +53,7 @@ export function ProviderForm({
   const [values, setValues] = useState<ProviderFormValues>({
     name: initial?.name ?? '',
     kind: initial?.kind ?? defaultKind(initial?.baseUrl ?? ''),
+    type: initial?.type ?? 'chat',
     baseUrl: initial?.baseUrl ?? '',
     model: initial?.model ?? '',
     authMode: initial?.authMode ?? 'auth-token',
@@ -115,6 +117,15 @@ export function ProviderForm({
           <input value={values.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. deepseek" />
         </Field>
       )}
+      <Field label="Type (what the provider is for)">
+        <select value={values.type} onChange={(e) => set('type', e.target.value as ProviderType)}>
+          <option value="chat">chat — agents, chat, ask</option>
+          <option value="embeddings">embeddings — knowledge-base search by meaning</option>
+        </select>
+        {values.type === 'embeddings' && (
+          <Muted className={styles.note}>The default model below is then the embedding model (e.g. text-embedding-3-small, nomic-embed-text). Pick this provider in a knowledge base.</Muted>
+        )}
+      </Field>
       <Field label="Kind (upstream family — sets the LiteLLM backend)">
         <select
           value={values.kind}

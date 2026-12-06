@@ -1,3 +1,15 @@
+Aigentron v0.2.12
+
+For people who are not programmers: a chat in every project, a type for providers, and a search that no longer waits for a broken service.
+
+New
+- Every project has a Chat tab. Ask a question about the project: the answer uses the project's memory and its knowledge bases and names the source. Each conversation stays in the list. Nothing is changed and no work task is started.
+- "Save as a decision" in that chat: you can edit an answer and save it into the project's memory. The agents of that project read it in their next task.
+- Providers have a type: chat (for agents and chats, as before) or embeddings (for searching documents by meaning). You choose it when you add or edit a provider and see it in the provider's line. For an embeddings provider the default model is its embedding model, and a knowledge base can use it without naming a model.
+
+Fixed
+- Search in knowledge bases no longer waits up to two minutes when the "by meaning" service does not answer. It waits a few seconds, then shows keyword results and says which service failed and why.
+
 Aigentron v0.2.11
 
 For people who are not programmers: the program on your computer can now do work for your agents, and attachments can be deleted.

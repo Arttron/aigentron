@@ -1,5 +1,6 @@
 import { IsIn, IsInt, IsOptional, IsString, IsUrl, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
 
+const TYPES = ['chat', 'embeddings'] as const;
 const KINDS = ['anthropic', 'openai', 'deepseek', 'ollama', 'codex'] as const;
 // oauth-token: a CLI-minted subscription token (e.g. `claude setup-token`) —
 // bypasses LiteLLM, see @lds/shared resolveProvider().
@@ -16,6 +17,11 @@ export class CreateProviderDto {
   @IsOptional()
   @IsIn(KINDS)
   kind?: string;
+
+  // What the provider is for; "chat" when omitted.
+  @IsOptional()
+  @IsIn(TYPES)
+  type?: string;
 
   // '' clears it (Update); otherwise it must be an http(s) address (localhost / LAN names allowed)
   @ValidateIf((o: { baseUrl?: string }) => !!o.baseUrl)
@@ -78,6 +84,10 @@ export class UpdateProviderDto {
   @IsOptional()
   @IsIn(KINDS)
   kind?: string;
+
+  @IsOptional()
+  @IsIn(TYPES)
+  type?: string;
 
   // '' clears it (Update); otherwise it must be an http(s) address (localhost / LAN names allowed)
   @ValidateIf((o: { baseUrl?: string }) => !!o.baseUrl)

@@ -31,6 +31,8 @@ export interface Provider {
   secret: string | null;
   /** Upstream family for LiteLLM routing: anthropic | openai | deepseek | ollama. */
   kind?: string;
+  /** What the provider is for: "chat" (default) or "embeddings" (knowledge-base vectors). */
+  type?: 'chat' | 'embeddings';
   /** Optional per-provider rate caps enforced by LiteLLM (null = no cap). */
   rpm?: number | null;
   tpm?: number | null;

@@ -11,6 +11,7 @@ function serialize(p: ProviderRow) {
   return {
     name: p.name,
     kind: p.kind,
+    type: p.type,
     baseUrl: p.baseUrl,
     model: p.model,
     authMode: p.authMode,
@@ -26,6 +27,7 @@ function serialize(p: ProviderRow) {
 function toPatch(dto: UpdateProviderDto): ProviderPatch {
   const patch: ProviderPatch = {};
   if (dto.kind !== undefined) patch.kind = dto.kind;
+  if (dto.type !== undefined) patch.type = dto.type;
   if (dto.baseUrl !== undefined) patch.baseUrl = dto.baseUrl || null;
   if (dto.model !== undefined) patch.model = dto.model;
   if (dto.authMode !== undefined) patch.authMode = dto.authMode;
@@ -53,6 +55,7 @@ export class ProvidersController {
       await this.providers.create({
         name: dto.name,
         kind: dto.kind,
+        type: dto.type,
         baseUrl: dto.baseUrl || null,
         model: dto.model ?? '',
         authMode: dto.authMode,

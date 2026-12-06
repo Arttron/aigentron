@@ -12,6 +12,8 @@ type ProviderRow = NonNullable<Awaited<ReturnType<PrismaService['provider']['fin
 
 export interface ProviderPatch {
   kind?: string;
+  /** "chat" (default) | "embeddings" — see the Provider model. */
+  type?: string;
   baseUrl?: string | null;
   model?: string;
   authMode?: 'api-key' | 'auth-token' | 'oauth-token' | 'codex-login';
@@ -79,6 +81,7 @@ export class ProvidersService implements OnModuleInit {
    */
   private async syncRoute(row: ProviderRow): Promise<void> {
     if (!this.litellm.enabled) return;
+    if (row.type === 'embeddings') return; // an embeddings provider has no chat route
     if (row.kind === 'codex') return; // Codex runs on its own runtime — no LiteLLM route
     try {
       await this.litellm.deleteRoutesFor(row.name);
@@ -220,6 +223,7 @@ export class ProvidersService implements OnModuleInit {
       data: {
         name: input.name,
         kind: input.kind ?? defaultKind(input.baseUrl),
+        type: input.type ?? 'chat',
         baseUrl: input.baseUrl ?? null,
         model: input.model ? stripSelfPrefix(input.name, input.model) : '',
         authMode: input.authMode ?? 'auth-token',
@@ -647,6 +651,7 @@ function toProvider(row: ProviderRow): Provider {
   return {
     name: row.name,
     kind: row.kind,
+    type: row.type === 'embeddings' ? 'embeddings' : 'chat',
     baseUrl: row.baseUrl,
     model: row.model,
     authMode: (KNOWN_AUTH_MODES as readonly string[]).includes(row.authMode)

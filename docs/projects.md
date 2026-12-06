@@ -11,6 +11,9 @@ directory**, not in the database; and the person can **test** the access before 
 
 Working in the checkout yourself, on the server (a clone of your own, the project's own folder, an existing clone for the default project) and how not to collide with the agents: `docs/work-on-server.md`.
 
+## Chat of a project
+The **Chat** tab of a project page holds conversations that are questions (task kind `ask`) of that project: a light run, read-only tools, the project's knowledge bases (`kb_search`, the source is named) and the project's memory digest. Every conversation keeps its history in the list; a reply can be edited and saved with **Save as a decision** (`POST /api/workspace/decision {project, text, taskId}`, operator/admin) into `memory/decisions.md`, with a pointer to the chat — the next task of the project reads it in its memory digest. A conversation never starts a work task.
+
 ## What belongs to a project
 
 Providers and MCP servers are global. **Resources and knowledge bases** are either global (visible to the tasks of every project — what

@@ -12,13 +12,14 @@ import { ChannelsController } from '../channels/channels.controller';
 import { ProjectsController } from '../projects/projects.controller';
 import { ProjectRepoController } from '../projects/git/project-repo.controller';
 import { ExtensionController } from '../extension/extension.controller';
+import { WorkspaceController } from '../workspace/workspace.controller';
 
 // Nest RequestMethod: GET 0, POST 1, PUT 2, DELETE 3, PATCH 4
 const MUTATING = new Set([1, 2, 3, 4]);
 
 const CONTROLLERS = [
   SettingsController, AgentRegistryController, ProvidersController, TasksController,
-  AttachmentsController, UpdateController, McpController, ChannelsController, ProjectsController, ProjectRepoController, ExtensionController,
+  AttachmentsController, UpdateController, McpController, ChannelsController, ProjectsController, ProjectRepoController, ExtensionController, WorkspaceController,
 ];
 
 /** Mutating handlers deliberately open to any signed-in user (reviewer may act on them). Keep this list short. */

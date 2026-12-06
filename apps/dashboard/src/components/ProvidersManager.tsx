@@ -37,6 +37,7 @@ export function ProvidersManager() {
     if (modal?.mode === 'edit') {
       await api.updateProvider(modal.provider.name, {
         kind: values.kind,
+        type: values.type,
         baseUrl: values.baseUrl,
         model: values.model,
         authMode: values.authMode,
@@ -48,6 +49,7 @@ export function ProvidersManager() {
       const created = await api.createProvider({
         name: values.name.trim(),
         kind: values.kind,
+        type: values.type,
         baseUrl: values.baseUrl.trim() || undefined,
         model: values.model.trim(),
         authMode: values.authMode,
@@ -150,7 +152,7 @@ export function ProvidersManager() {
               </Row>
             </Row>
             <Muted className={styles.meta}>
-              {p.kind} · {p.model || 'no default model'} · {p.baseUrl || 'native'} · {p.authMode}
+              {p.type} · {p.kind} · {p.model || (p.type === 'embeddings' ? 'no embedding model' : 'no default model')} · {p.baseUrl || 'native'} · {p.authMode}
               {p.secretSet ? ` · secret ${p.secretHint}` : ' · no secret'}
             </Muted>
             {r &&

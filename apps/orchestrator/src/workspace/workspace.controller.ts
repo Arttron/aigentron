@@ -1,8 +1,10 @@
-import { Controller, Delete, Get, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { serveFile } from '../files/file-io';
+import { CurrentUser } from '../identity/current-user.decorator';
 import { Roles } from '../identity/roles.decorator';
 import { RolesGuard } from '../identity/roles.guard';
+import type { UserRow } from '../users/users.service';
 import { ProjectsService } from '../projects/projects.service';
 import { Workspace, WorkspaceService } from './workspace.service';
 
@@ -49,6 +51,22 @@ export class WorkspaceController {
   @Roles('operator', 'admin')
   async upload(@Query('path') path: string, @Query('project') project: string | undefined, @Req() req: Request) {
     return (await this.of(project)).writeUpload(path ?? '', req);
+  }
+
+  /**
+   * "Save as a decision" in a project's chat: the text the person confirmed goes to memory/decisions.md of the project, with a pointer
+   * to the chat it came from — the next task of the project reads it in its memory digest.
+   */
+  @Post('decision')
+  @UseGuards(RolesGuard)
+  @Roles('operator', 'admin')
+  async decision(@Body() body: { project?: string; text?: string; taskId?: string }, @CurrentUser() user?: UserRow) {
+    const text = (body.text ?? '').trim();
+    if (!text) throw new BadRequestException('Give the decision text.');
+    if (body.taskId && !/^[\w-]{1,40}$/.test(body.taskId)) throw new BadRequestException('Not a chat id.');
+    const from = body.taskId ? ` [from chat ${body.taskId.slice(0, 8)}]` : '';
+    const message = await (await this.of(body.project)).note({ kind: 'decision', text: `${text}${from}` }, (user as { name?: string } | undefined)?.name);
+    return { ok: true, message };
   }
 
   @Delete('file')

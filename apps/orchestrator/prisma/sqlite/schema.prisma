@@ -154,6 +154,8 @@ model Provider {
   // Upstream API family → LiteLLM backend prefix: anthropic | openai | deepseek | ollama.
   kind      String   @default("openai")
   baseUrl   String? // upstream endpoint; null = the family's native default
+  // What the provider is for: "chat" (agents, chat, ask) | "embeddings" (knowledge-base vectors; `model` is then the embedding model).
+  type      String   @default("chat")
   model     String // optional default model (may be empty)
   authMode  String   @default("auth-token") // 'api-key' | 'auth-token'
   secret    String? // API key or auth token

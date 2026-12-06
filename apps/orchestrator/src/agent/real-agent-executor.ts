@@ -255,7 +255,8 @@ export class RealAgentExecutor extends AgentExecutor {
     // the run's MESSAGE, never into the system append: a changed system block
     // throws away the prompt cache of the whole conversation (see prompt-layers.ts).
     const projectMap = chat || docs ? '' : await buildProjectMap(workDir);
-    const memory = workspaceOn ? await workspace.digest().catch(() => '') : '';
+    // a question in a project's chat knows the project's memory (its decisions) too, though it gets no workspace tools
+    const memory = workspaceOn || (task.kind === 'ask' && !ctx.discussion && !project.isDefault) ? await workspace.digest().catch(() => '') : '';
     // The admin in the chat of a project (not the default one) is that project's assistant, not the platform's: its tools are narrowed (admin-scope.ts) and it is told so.
     const adminScope = agentDef?.name === 'admin' && !ctx.discussion ? await this.adminScopeFor(project) : null;
     const instructions = `${await this.buildInstructions(agentDef, project, chat)}${adminScope ? `\n\n${scopePrompt(adminScope)}` : ''}`;
@@ -1986,6 +1987,7 @@ function buildAskOrientation(workDir: string): string {
     '## Your context',
     'You are answering a question. Answer briefly and to the point; your reply is the result of this turn.',
     `- working directory: \`${workDir}\` — you may only READ here (Read, Grep, Glob, web search); you cannot run commands or change files`,
+    '- when the question is about the project\'s documents, search the knowledge bases with kb_search and name the source (document and passage) of what you quote',
     '- if the answer needs real work (a change, a build, a test), say so and suggest starting a task instead',
     '- you do NOT need to call report_task_status',
   ].join('\n');
