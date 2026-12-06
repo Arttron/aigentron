@@ -40,3 +40,35 @@ describe('search when the embeddings provider is down', () => {
     expect(seen[0]).toBeLessThanOrEqual(4_000);
   });
 });
+
+describe('search with a reranker', () => {
+  function withRanker(rerank: (...a: unknown[]) => Promise<{ index: number; score: number }[]>) {
+    const texts = [{ id: 'c1', text: 'first' }, { id: 'c2', text: 'second' }];
+    const prisma = { knowledgeChunk: { findMany: async () => texts } };
+    const svc = new KnowledgeService(prisma as never, {} as never, {} as never, {} as never) as unknown as Record<string, unknown>;
+    svc.visible = async () => [{ id: 'a', name: 'a', embedProvider: null, embedModel: null, rerankProvider: 'rr', rerankModel: 'bge-reranker-v2-m3' }];
+    svc.load = async () => ({
+      rows: [
+        { docId: 'd1', docTitle: 'D1', source: 's', idx: 0, heading: '', chunkId: 'c1' },
+        { docId: 'd2', docTitle: 'D2', source: 's', idx: 1, heading: '', chunkId: 'c2' },
+      ],
+      bm25: { search: () => [{ idx: 0, score: 2 }, { idx: 1, score: 1 }] },
+      vectors: [],
+    });
+    svc.rerank = rerank;
+    return svc as unknown as KnowledgeService;
+  }
+  it('puts the passage the reranker likes first, and reports its score', async () => {
+    const { hits, note } = await withRanker(async () => [{ index: 0, score: 0.1 }, { index: 1, score: 0.9 }]).search('q');
+    expect(hits.map((h) => h.docId)).toEqual(['d2', 'd1']);
+    expect(hits[0]!.score).toBe(0.9);
+    expect(note).toBeUndefined();
+  });
+  it('keeps the first-pass order and says why when the reranker is down', async () => {
+    const { hits, note } = await withRanker(async () => {
+      throw new Error('HTTP 502');
+    }).search('q');
+    expect(hits.map((h) => h.docId)).toEqual(['d1', 'd2']);
+    expect(note).toMatch(/Reranking is off.*HTTP 502/);
+  });
+});

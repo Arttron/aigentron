@@ -2,7 +2,11 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { extractText as pdfText, getDocumentProxy } from 'unpdf';
 import * as mammoth from 'mammoth';
+import { Logger } from '@nestjs/common';
+import { convertWithDocling, doclingConfig } from './docling-client';
 import { extractText } from './kb-core';
+
+const logger = new Logger('Extract');
 
 /** Hostile / huge documents: bounded pages, bounded time, bounded unpacked size. */
 const MAX_PDF_PAGES = 600;
@@ -28,6 +32,15 @@ export const isReadableDoc = (name: string): boolean => (BINARY_DOC_EXTS as read
 /** A document's bytes → text: plain text types directly, PDF (text layer, `[p. N]` markers) and Word (.docx, headings kept as Markdown). */
 export async function extractDocument(name: string, data: Buffer): Promise<string> {
   const e = ext(name);
+  // With a Docling server (the add-on, or DOCLING_URL) PDF and Word files are read by it: headings, tables and OCR of scans. Any failure falls back to the readers below.
+  const docling = e === 'pdf' || e === 'docx' ? doclingConfig() : null;
+  if (docling) {
+    try {
+      return await convertWithDocling(docling, name, data);
+    } catch (err) {
+      logger.warn(`Docling could not read "${name}" (${(err as Error).message.slice(0, 160)}) — using the built-in reader`);
+    }
+  }
   if (e === 'pdf') {
     const deadline = Date.now() + PARSE_TIMEOUT_MS; // shared by both steps below
     const pdf = await withTimeout(getDocumentProxy(new Uint8Array(data)), 'PDF', deadline);

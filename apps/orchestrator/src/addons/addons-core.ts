@@ -75,6 +75,15 @@ export const BUILTIN_DESCRIPTORS: readonly AddonDescriptor[] = [
     ports: { view: null, cdp: null, mcp: null, api: 8880 },
     backends: ['bare'],
   },
+  {
+    name: 'docling',
+    title: 'Document reader (Docling)',
+    description:
+      'Reads PDF and Word files with Docling — headings, tables and scanned pages (OCR) — and turns them into Markdown for the knowledge bases. Runs on this machine; documents do not leave it.',
+    requires: { ramMb: 6144, diskMb: 6000 },
+    ports: { view: null, cdp: null, mcp: null, api: 5001 },
+    backends: ['bare'],
+  },
 ];
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -359,6 +368,7 @@ export function formatDuration(ms: number): string {
 export const ADDON_UNITS: Readonly<Record<string, readonly string[]>> = {
   playwright: ['aigentron-playwright.service'],
   voice: ['aigentron-voice.service'],
+  docling: ['aigentron-docling.service'],
 };
 
 export const CONTROL_ACTIONS = ['start', 'stop', 'restart'] as const;

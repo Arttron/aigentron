@@ -10,6 +10,21 @@ model_list:
       model: ollama_chat/hf.co/Jackrong/Qwopus3.6-27B-Coder-GGUF:Q4_K_M
       api_base: http://host.docker.internal:11434
 
+  # Claude Code on a local model (`scripts/claude-local.sh`): qwen3-coder:30b on the host's Ollama (MoE, ~3B active, emits structured tool_calls).
+  # num_ctx: Ollama's default context is small; an agent needs room for the task, the files and the tool results.
+  - model_name: local-qwen3-coder
+    litellm_params:
+      model: ollama_chat/qwen3-coder:30b
+      api_base: http://host.docker.internal:11434
+      num_ctx: 32768
+
+  # Same, on gpt-oss:20b — a model that returns tool calls in the structured form Claude Code needs (qwen3-coder wrote them as plain text there).
+  - model_name: local-gptoss
+    litellm_params:
+      model: ollama_chat/gpt-oss:20b
+      api_base: http://host.docker.internal:11434
+      num_ctx: 32768
+
   # Cloud passthrough routes (OpenAI-native providers) are NOT listed here —
   # the orchestrator registers them at runtime via the LiteLLM admin API
   # (/model/new) from the dashboard's provider records, persisted in the DB

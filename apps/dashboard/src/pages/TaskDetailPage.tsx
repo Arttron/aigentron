@@ -1,3 +1,4 @@
+import { TaskKbPicker } from '@/components/KbPicker';
 import { StartHoldNotice } from '@/components/StartHoldNotice';
 import { WaitingOnNotice } from '@/components/WaitingOnNotice';
 import { usePolling } from '@/lib/use-polling';
@@ -458,6 +459,7 @@ function TaskDetailView({ id }: { id: string }) {
                 </ButtonLink>
               )}
               <ApprovalModePicker scope={{ task: id }} />
+              <TaskKbPicker taskId={id} />
               {resumable && (
                 <Button onClick={continueTask} disabled={busy}>
                   ▶ Continue

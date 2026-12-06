@@ -10,7 +10,16 @@ const base = (name: string, agents: string[], project: string | null = null) => 
 function service(bases: ReturnType<typeof base>[]) {
   const prisma = {
     knowledgeBase: {
-      findMany: async ({ where }: { where?: { projectId?: string | null } } = {}) => (where && 'projectId' in where ? bases.filter((b) => b.projectId === where.projectId) : bases),
+      findMany: async ({ where }: { where?: { projectId?: string | null; archivedAt?: unknown } } = {}) => {
+        let out = where && 'projectId' in where ? bases.filter((b) => b.projectId === where.projectId) : bases;
+        if (where && 'archivedAt' in where) out = out.filter((b) => (where.archivedAt === null ? !b.archivedAt : Boolean(b.archivedAt)));
+        return out;
+      },
+      updateMany: async ({ where, data }: { where: { projectId: string }; data: Record<string, unknown> }) => {
+        const hit = bases.filter((b) => b.projectId === where.projectId);
+        for (const b of hit) Object.assign(b, data);
+        return { count: hit.length };
+      },
       findFirst: async ({ where }: { where: { OR: { name?: string; id?: string }[] } }) => bases.find((b) => where.OR.some((c) => c.name === b.name || c.id === b.id)) ?? null,
       findUnique: async ({ where }: { where: { name?: string; id?: string } }) => bases.find((b) => b.name === where.name || b.id === where.id) ?? null,
       create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -116,7 +125,54 @@ describe('bases of a project', () => {
     expect((await s.update('beta-new', { project: null })).project).toBeNull();
     expect(await s.releaseProject('pa', 'delete')).toEqual({ released: 0, deleted: 2 });
     expect((await s.list('alpha')).length).toBe(0);
-    expect(await s.releaseProject('pb', 'keep')).toEqual({ released: 1, deleted: 0 });
-    expect((await s.list('beta')).length).toBe(1); // keep leaves them to the database's SET NULL
+    expect(await s.releaseProject('pb', 'keep', 'Beta')).toEqual({ released: 1, deleted: 0 });
+    // keep archives them: out of every scope, shown only in the archive, remembering the project they came from
+    expect((await s.list('beta')).length).toBe(0);
+    expect((await s.list('global')).map((k) => k.name)).not.toContain('beta-codes');
+    expect((await s.list('archived')).map((k) => [k.name, k.archivedFrom])).toEqual([['beta-codes', 'Beta']]);
+  });
+  it('an archived base is invisible to agents and search; restoring brings it back; it cannot be edited until then, but can be deleted', async () => {
+    const s = service(bases());
+    await s.releaseProject('pb', 'keep', 'Beta');
+    expect(await s.listReport('pm', { projectId: 'pb' })).not.toContain('beta-codes');
+    await expect(s.update('beta-codes', { description: 'x' })).rejects.toThrow(/archived/);
+    await expect(s.restore('public')).rejects.toThrow(/not archived/);
+    const back = await s.restore('beta-codes', 'alpha');
+    expect([back.project, back.archivedAt]).toEqual(['alpha', null]);
+    expect(await s.listReport('pm', { projectId: 'pa' })).toContain('beta-codes');
+    await s.archive('beta-codes');
+    await s.remove('beta-codes'); // an archived base can be deleted for good
+    expect((await s.list('archived')).length).toBe(0);
+  });
+});
+
+describe('the bases connected to a task', () => {
+  const tasks: Record<string, { knowledgeBases: string | null; parentId: string | null }> = {
+    root: { knowledgeBases: JSON.stringify(['id-a']), parentId: null },
+    child: { knowledgeBases: null, parentId: 'root' },
+    grand: { knowledgeBases: JSON.stringify(['id-b']), parentId: 'child' },
+    legacy: { knowledgeBases: null, parentId: null },
+    none: { knowledgeBases: '[]', parentId: null },
+  };
+  const s = new KnowledgeService(
+    {
+      task: { findUnique: async ({ where }: { where: { id: string } }) => tasks[where.id] ?? null },
+      knowledgeBase: { findMany: async () => [{ id: 'id-a', name: 'a', archivedAt: null }, { id: 'id-old', name: 'old', archivedAt: new Date() }] },
+    } as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
+  it('a subtask gets its parents’ bases plus its own; nothing chosen anywhere keeps the old rule', async () => {
+    expect(await s.scopeForTask({ id: 'child', projectId: 'p' })).toEqual({ projectId: 'p', kbIds: ['id-a'] });
+    expect(await s.scopeForTask({ id: 'grand', projectId: 'p' })).toEqual({ projectId: 'p', kbIds: ['id-b', 'id-a'] });
+    expect(await s.scopeForTask({ id: 'none', projectId: 'p' })).toEqual({ projectId: 'p', kbIds: [] });
+    expect(await s.scopeForTask({ id: 'legacy', projectId: 'p' })).toEqual({ projectId: 'p' });
+  });
+  it('connecting by name: ids stored, unknown and archived ones refused', async () => {
+    expect(await s.resolveForTask(['a', 'id-a'])).toBe('["id-a"]');
+    expect(await s.resolveForTask([])).toBe('[]');
+    await expect(s.resolveForTask(['nope'])).rejects.toThrow(/No knowledge base/);
+    await expect(s.resolveForTask(['old'])).rejects.toThrow(/archived/);
   });
 });

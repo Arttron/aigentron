@@ -6,6 +6,7 @@ import { AppConfigService } from '../config/app-config.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { extractDocument } from './extract';
 import { ADMIN_REFERENCE_KB } from './admin-reference-core';
+import { orderByRerank, parseRerankResponse } from './rerank-core';
 import { ProvidersService } from '../providers/providers.service';
 import { ResourcesService } from '../resources/resources.service';
 import {
@@ -32,12 +33,19 @@ export interface KbInfo {
   embedProvider: string | null;
   embedModel: string | null;
   embedDim: number | null;
+  /** Optional second pass over the best passages (a provider of type "rerank" + its model). */
+  rerankProvider: string | null;
+  rerankModel: string | null;
   agentWrite: boolean;
   /** Kept by the platform (the administrator's reference): read-only, refreshed from the shipped files. */
   system: boolean;
   docs: number;
   chunks: number;
   embedded: number;
+  /** Archived (its project was deleted, or it was put away by hand): hidden from agents and search until restored. */
+  archivedAt: string | null;
+  /** The name of the project it was archived from. */
+  archivedFrom: string | null;
   createdAt: string;
 }
 
@@ -103,16 +111,25 @@ const EMBED_BATCH = 32;
 /** Indexing may wait this long for one batch of vectors. */
 const EMBED_INDEX_TIMEOUT_MS = 120_000;
 /** A search waits this long IN TOTAL for the meaning-based part (all bases); after that it answers with keywords only. */
+/** The reranker gets this long in total per search; after that the order of the first pass stays. */
+const SEARCH_RERANK_BUDGET_MS = Math.max(500, Number(process.env.KB_SEARCH_RERANK_BUDGET_MS) || 6_000);
+const RERANK_MAX_CANDIDATES = 30;
+const RERANK_PASSAGE_CHARS = 2_000;
 const SEARCH_EMBED_BUDGET_MS = Math.max(500, Number(process.env.KB_SEARCH_EMBED_BUDGET_MS) || 4_000);
 /** A failed import stays visible on the Knowledge page this long, then disappears by itself. */
 const JOB_ERROR_TTL_MS = 6 * 3_600_000;
 
+/** For measuring: `keyword` = BM25 only, `hybrid` = + meaning, `rerank` (the default) = + the base's reranker. */
+export type KbSearchMode = 'keyword' | 'hybrid' | 'rerank';
+
 /** The scope a TASK searches in: the global bases plus those of its project. Absent = no restriction (the dashboard). */
 export interface KbScope {
   projectId: string;
+  /** The bases connected to the task (and its parents). Set = only these; absent = the global bases and the project's. */
+  kbIds?: string[];
 }
 
-/** `?project=` of the list: `all`, `global`, or a project's slug. */
+/** `?project=` of the list: `all` (archived ones included), `global`, `archived`, or a project's slug. */
 export type KbListScope = 'all' | 'global' | string;
 
 /** The columns of a KnowledgeBase row the service reads, with the project relation when it was included. */
@@ -125,9 +142,13 @@ interface KbRow {
   embedProvider: string | null;
   embedModel: string | null;
   embedDim: number | null;
+  rerankProvider?: string | null;
+  rerankModel?: string | null;
   agentWrite: boolean;
   system: boolean;
   projectId?: string | null;
+  archivedAt?: Date | null;
+  archivedFrom?: string | null;
   createdAt: Date;
   project?: { slug: string; name: string } | null;
 }
@@ -204,18 +225,23 @@ export class KnowledgeService {
       embedProvider: row.embedProvider,
       embedModel: row.embedModel,
       embedDim: row.embedDim,
+      rerankProvider: row.rerankProvider ?? null,
+      rerankModel: row.rerankModel ?? null,
       agentWrite: row.agentWrite,
       system: row.system,
       docs,
       chunks,
       embedded,
+      archivedAt: row.archivedAt?.toISOString() ?? null,
+      archivedFrom: row.archivedFrom ?? null,
       createdAt: row.createdAt.toISOString(),
     };
   }
 
   /** All bases (`all`, the default), the global ones only, or one project's (by slug). */
   async list(scope: KbListScope = 'all'): Promise<KbInfo[]> {
-    const where = scope === 'all' ? {} : scope === 'global' ? { projectId: null } : { projectId: await this.projectId(scope) };
+    const where =
+      scope === 'all' ? {} : scope === 'archived' ? { archivedAt: { not: null } } : scope === 'global' ? { projectId: null, archivedAt: null } : { projectId: await this.projectId(scope), archivedAt: null };
     const rows = await this.prisma.knowledgeBase.findMany({ where, orderBy: { name: 'asc' }, include: KB_INCLUDE });
     return Promise.all(rows.map((r) => this.toInfo(r)));
   }
@@ -240,12 +266,13 @@ export class KnowledgeService {
   }
 
   /** `project`: a slug scopes the base to that project (its tasks only); omitted / `global` = a global base. Names are unique across all. */
-  async create(input: { name?: string; description?: string; agents?: unknown; chunking?: Partial<ChunkingConfig>; agentWrite?: boolean; embedProvider?: string; embedModel?: string; project?: string | null }): Promise<KbInfo> {
+  async create(input: { name?: string; description?: string; agents?: unknown; chunking?: Partial<ChunkingConfig>; agentWrite?: boolean; embedProvider?: string; embedModel?: string; rerankProvider?: string; rerankModel?: string; project?: string | null }): Promise<KbInfo> {
     const name = String(input.name ?? '').trim();
     if (!NAME_RE.test(name)) throw new BadRequestException('The name: letters (any language), digits, "-", "_" or a space (up to 40), e.g. building-codes or строительные нормы.');
     if (await this.prisma.knowledgeBase.findUnique({ where: { name } })) throw new ConflictException(`A knowledge base named "${name}" already exists.`);
     const projectId = await this.projectId(input.project);
     const embed = await this.checkEmbedding(input.embedProvider, input.embedModel);
+    const rerank = await this.checkReranker(input.rerankProvider, input.rerankModel);
     const row = await this.prisma.knowledgeBase.create({
       data: {
         name,
@@ -255,6 +282,7 @@ export class KnowledgeService {
         agentWrite: Boolean(input.agentWrite),
         projectId,
         ...embed,
+        ...rerank,
       },
       include: KB_INCLUDE,
     });
@@ -263,14 +291,15 @@ export class KnowledgeService {
 
   /** `project: <slug> | null` moves the base to that project / makes it global (the documents stay as they are). */
   /** A base the platform keeps cannot be changed by hand — its content is the shipped guides. */
-  private assertEditable(kb: { name: string; system: boolean }): void {
+  private assertEditable(kb: { name: string; system: boolean; archivedAt?: Date | null }, opts: { archivedOk?: boolean } = {}): void {
+    if (kb.archivedAt && !opts.archivedOk) throw new ForbiddenException(`The base "${kb.name}" is archived — restore it first.`);
     if (kb.system) throw new ForbiddenException(`The base "${kb.name}" is kept by the platform (it is built from the shipped guides) and cannot be changed here.`);
   }
 
-  async update(name: string, input: { description?: string; agents?: unknown; chunking?: Partial<ChunkingConfig>; agentWrite?: boolean; embedProvider?: string | null; embedModel?: string | null; project?: string | null }): Promise<KbInfo> {
+  async update(name: string, input: { description?: string; agents?: unknown; chunking?: Partial<ChunkingConfig>; agentWrite?: boolean; embedProvider?: string | null; embedModel?: string | null; rerankProvider?: string | null; rerankModel?: string | null; project?: string | null }): Promise<KbInfo> {
     const cur = await this.row(name);
     // a platform-kept base takes only an embedding model (semantic search over the shipped guides); everything else is the platform's
-    if (Object.entries(input).some(([k, v]) => v !== undefined && k !== 'embedProvider' && k !== 'embedModel')) this.assertEditable(cur);
+    if (Object.entries(input).some(([k, v]) => v !== undefined && k !== 'embedProvider' && k !== 'embedModel' && k !== 'rerankProvider' && k !== 'rerankModel')) this.assertEditable(cur);
     const data: Record<string, unknown> = {};
     if (input.project !== undefined) data.projectId = await this.projectId(input.project);
     if (input.description !== undefined) data.description = String(input.description).trim().slice(0, 500);
@@ -292,14 +321,20 @@ export class KnowledgeService {
         reembed = Boolean(embed.embedProvider);
       }
     }
+    if (input.rerankProvider !== undefined || input.rerankModel !== undefined) {
+      const provider = input.rerankProvider === undefined ? cur.rerankProvider : input.rerankProvider;
+      const model = input.rerankModel === undefined ? cur.rerankModel : input.rerankModel;
+      const same = (provider || null) === (cur.rerankProvider ?? null) && ((model || '').trim() === (cur.rerankModel ?? '') || !(model || '').trim());
+      Object.assign(data, same ? {} : await this.checkReranker(provider ?? undefined, model ?? undefined)); // a reranker holds no stored state: nothing to re-index
+    }
     const row = await this.prisma.knowledgeBase.update({ where: { id: cur.id }, data, include: KB_INCLUDE });
     this.invalidate(cur.id);
     if (reembed) void this.embedMissing(cur.id).catch((e) => this.logger.warn(`embedding "${cur.name}" failed: ${(e as Error).message}`));
     return this.toInfo(row);
   }
 
-  /** The bases of a project that is being deleted: `delete` removes them (documents cascade); `keep` leaves them to the database's SET NULL — they become global. */
-  async releaseProject(projectId: string, mode: 'keep' | 'delete'): Promise<{ released: number; deleted: number }> {
+  /** The bases of a project that is being deleted: `delete` removes them (documents cascade); `keep` archives them — hidden from agents and search, restorable. */
+  async releaseProject(projectId: string, mode: 'keep' | 'delete', projectName = ''): Promise<{ released: number; deleted: number }> {
     const rows = await this.prisma.knowledgeBase.findMany({ where: { projectId }, select: { id: true, name: true } });
     if (mode === 'delete') {
       for (const r of rows) {
@@ -308,12 +343,83 @@ export class KnowledgeService {
       }
       return { released: 0, deleted: rows.length };
     }
+    await this.prisma.knowledgeBase.updateMany({ where: { projectId }, data: { archivedAt: new Date(), archivedFrom: projectName || null, projectId: null } });
+    for (const r of rows) this.invalidate(r.id);
     return { released: rows.length, deleted: 0 };
+  }
+
+  /** Put a base away by hand: agents and search stop seeing it; its documents stay. */
+  async archive(name: string): Promise<KbInfo> {
+    const cur = await this.row(name);
+    this.assertEditable(cur);
+    const row = await this.prisma.knowledgeBase.update({ where: { id: cur.id }, data: { archivedAt: new Date(), archivedFrom: cur.project?.name ?? null }, include: KB_INCLUDE });
+    this.invalidate(cur.id);
+    return this.toInfo(row);
+  }
+
+  /** Bring an archived base back: into a project (`project` = its slug) or as a global one. */
+  async restore(name: string, project?: string | null): Promise<KbInfo> {
+    const cur = await this.row(name);
+    if (!cur.archivedAt) throw new BadRequestException(`The base "${cur.name}" is not archived.`);
+    const projectId = await this.projectId(project);
+    const row = await this.prisma.knowledgeBase.update({ where: { id: cur.id }, data: { archivedAt: null, archivedFrom: null, projectId }, include: KB_INCLUDE });
+    this.invalidate(cur.id);
+    return this.toInfo(row);
+  }
+
+  /**
+   * What a task may search: the bases connected to it or to a parent task (the nearest chain up to the root); none chosen anywhere = the
+   * global bases and the project's, as before. Names or ids are accepted; unknown or archived ones are refused (400).
+   */
+  async scopeForTask(task: { id: string; projectId: string }): Promise<KbScope> {
+    const ids = new Set<string>();
+    let chosen = false;
+    let id: string | null = task.id;
+    for (let depth = 0; id && depth < 12; depth++) {
+      const t: { knowledgeBases: string | null; parentId: string | null } | null = await this.prisma.task.findUnique({ where: { id }, select: { knowledgeBases: true, parentId: true } });
+      if (!t) break;
+      if (t.knowledgeBases !== null) {
+        chosen = true;
+        try {
+          for (const k of JSON.parse(t.knowledgeBases) as unknown[]) ids.add(String(k));
+        } catch {
+          /* a damaged value counts as "none" */
+        }
+      }
+      id = t.parentId;
+    }
+    return chosen ? { projectId: task.projectId, kbIds: [...ids] } : { projectId: task.projectId };
+  }
+
+  /** The names of the (still existing, not archived) bases behind the ids stored on a task. */
+  async namesOf(json: string | null): Promise<string[] | null> {
+    if (json === null) return null;
+    let ids: string[] = [];
+    try {
+      ids = (JSON.parse(json) as unknown[]).map(String);
+    } catch {
+      /* damaged = none */
+    }
+    const rows = await this.prisma.knowledgeBase.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, archivedAt: true } });
+    return rows.filter((r) => !r.archivedAt).map((r) => r.name).sort();
+  }
+
+  /** The ids behind the names (or ids) a new task connects; an unknown, archived or system-less name is a 400. Returns the JSON stored on the task. */
+  async resolveForTask(names: unknown): Promise<string> {
+    const list = Array.isArray(names) ? [...new Set(names.map((n) => String(n).trim()).filter(Boolean))].slice(0, 50) : [];
+    if (!list.length) return '[]';
+    const rows = await this.prisma.knowledgeBase.findMany({ where: { OR: [{ name: { in: list } }, { id: { in: list } }] }, select: { id: true, name: true, archivedAt: true } });
+    for (const n of list) {
+      const r = rows.find((x) => x.name === n || x.id === n);
+      if (!r) throw new BadRequestException(`No knowledge base "${n}".`);
+      if (r.archivedAt) throw new BadRequestException(`The knowledge base "${r.name}" is archived — restore it first.`);
+    }
+    return JSON.stringify([...new Set(list.map((n) => rows.find((x) => x.name === n || x.id === n)!.id))]);
   }
 
   async remove(name: string): Promise<void> {
     const cur = await this.row(name);
-    this.assertEditable(cur);
+    this.assertEditable(cur, { archivedOk: true });
     await this.prisma.knowledgeBase.delete({ where: { id: cur.id } }); // documents and chunks cascade
     this.invalidate(cur.id);
   }
@@ -333,6 +439,36 @@ export class KnowledgeService {
       throw new BadRequestException(`Embeddings with ${p} / ${m} do not work: ${(e as Error).message}`);
     }
     return { embedProvider: p, embedModel: m };
+  }
+
+  /** A reranker is tested with one tiny request on a real change (a provider of type "rerank" carries its model in `model`). */
+  private async checkReranker(provider?: string | null, model?: string | null): Promise<{ rerankProvider: string | null; rerankModel: string | null }> {
+    const p = (provider ?? '').trim();
+    if (!p) return { rerankProvider: null, rerankModel: null };
+    const info = await this.providers.get(p).catch(() => null);
+    const m = (model ?? '').trim() || (info?.type === 'rerank' ? info.model : '');
+    if (!m) throw new BadRequestException(`Give a reranker model for ${p} (or set the default model of that provider).`);
+    try {
+      const r = await this.rerank(p, m, 'test', ['alpha', 'beta'], 20_000);
+      if (!r.length) throw new Error('no scores');
+    } catch (e) {
+      throw new BadRequestException(`Reranking with ${p} / ${m} does not work: ${(e as Error).message}`);
+    }
+    return { rerankProvider: p, rerankModel: m };
+  }
+
+  /** Scores of passages for a query from a provider's `/rerank` endpoint (see ProvidersService.rerankEndpoint). */
+  async rerank(provider: string, model: string, query: string, documents: string[], timeoutMs = SEARCH_RERANK_BUDGET_MS) {
+    const ep = await this.providers.rerankEndpoint(provider, model);
+    const res = await fetch(ep.url, {
+      method: 'POST',
+      headers: { ...ep.headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: ep.model, query, documents, texts: documents, top_n: documents.length }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const body = await res.text();
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${body.slice(0, 200)}`);
+    return parseRerankResponse(JSON.parse(body), documents.length);
   }
 
   private async defaultEmbedModel(provider: string): Promise<string> {
@@ -674,7 +810,7 @@ export class KnowledgeService {
    * Search one or all visible bases. `agent`: undefined = no restriction (the dashboard); null / a name = that agent's view only.
    * `scope`: the task's project — only the global bases and that project's are searched.
    */
-  async search(query: string, opts: { kb?: string; agent?: string | null; limit?: number; scope?: KbScope } = {}): Promise<{ hits: KbHit[]; note?: string }> {
+  async search(query: string, opts: { kb?: string; agent?: string | null; limit?: number; scope?: KbScope; mode?: KbSearchMode } = {}): Promise<{ hits: KbHit[]; note?: string }> {
     const q = String(query ?? '').trim();
     if (!q) throw new BadRequestException('Give a search query.');
     const asked = Number(opts.limit);
@@ -685,11 +821,14 @@ export class KnowledgeService {
     const queryVectors = new Map<string, Float32Array | null>(); // one embedding call per provider+model, not per base
     const failedKeys = new Map<string, string>(); // a provider+model that failed in this search is not asked again
     const deadline = Date.now() + SEARCH_EMBED_BUDGET_MS;
+    // the first base that names a reranker decides for the whole result (a reranker scores query↔passage, whatever base the passage is from)
+    const ranker = opts.mode === 'keyword' || opts.mode === 'hybrid' ? undefined : bases.find((b) => b.rerankProvider && b.rerankModel);
+    const pool = ranker ? Math.min(Math.max(limit * 3, 10), RERANK_MAX_CANDIDATES) : limit;
     for (const kb of bases) {
       const loaded = await this.load(kb.id);
       if (!loaded.rows.length) continue;
       const lists: Scored[][] = [loaded.bm25.search(q, limit * 3)];
-      if (kb.embedProvider && kb.embedModel && loaded.vectors.some(Boolean)) {
+      if (opts.mode !== 'keyword' && kb.embedProvider && kb.embedModel && loaded.vectors.some(Boolean)) {
         const key = `${kb.embedProvider}/${kb.embedModel}`;
         try {
           if (failedKeys.has(key)) throw new Error(failedKeys.get(key));
@@ -710,16 +849,27 @@ export class KnowledgeService {
           this.logger.warn(`query embedding failed: ${why}`);
         }
       }
-      for (const sc of fuseRanks(lists, limit)) picked.push({ kb: kb.name, row: loaded.rows[sc.idx]!, score: sc.score, chunkId: loaded.rows[sc.idx]!.chunkId });
+      for (const sc of fuseRanks(lists, pool)) picked.push({ kb: kb.name, row: loaded.rows[sc.idx]!, score: sc.score, chunkId: loaded.rows[sc.idx]!.chunkId });
     }
-    const top = picked.sort((a, b) => b.score - a.score).slice(0, limit);
-    // the text of the winners only
+    let top = picked.sort((a, b) => b.score - a.score).slice(0, pool);
+    // the text of the candidates only
     const texts = new Map((await this.prisma.knowledgeChunk.findMany({ where: { id: { in: top.map((t) => t.chunkId) } }, select: { id: true, text: true } })).map((c) => [c.id, c.text]));
+    top = top.filter((t) => texts.has(t.chunkId)); // removed meanwhile
+    if (ranker && top.length > 1) {
+      try {
+        const docs = top.map((t) => `${t.row.heading ? `${t.row.heading}\n` : ''}${texts.get(t.chunkId)!}`.slice(0, RERANK_PASSAGE_CHARS));
+        const scores = await this.rerank(ranker.rerankProvider!, ranker.rerankModel!, q, docs);
+        top = orderByRerank(top.length, scores).map((o) => ({ ...top[o.index]!, score: o.score ?? 0 }));
+      } catch (e) {
+        const why = (e as Error).message.slice(0, 120);
+        note = `${note ? `${note} ` : ''}Reranking is off right now (${ranker.rerankProvider} / ${ranker.rerankModel}: ${why}); results are in the first-pass order.`;
+        this.logger.warn(`rerank failed: ${why}`);
+      }
+    }
+    top = top.slice(0, limit);
     const hits: KbHit[] = [];
     for (const t of top) {
-      const text = texts.get(t.chunkId);
-      if (text === undefined) continue; // removed meanwhile
-      hits.push({ kb: t.kb, docId: t.row.docId, docTitle: t.row.docTitle, source: t.row.source, chunk: t.row.idx, heading: t.row.heading, text, score: t.score });
+      hits.push({ kb: t.kb, docId: t.row.docId, docTitle: t.row.docTitle, source: t.row.source, chunk: t.row.idx, heading: t.row.heading, text: texts.get(t.chunkId)!, score: t.score });
     }
     return { hits, note };
   }
@@ -806,10 +956,13 @@ export class KnowledgeService {
  *  - and its `agents` list is empty, or the caller is undefined (the dashboard), or the agent's name is listed;
  *  - and, with `only`, it is the one named (by name or id).
  */
-export function visibleBases<T extends { id: string; name: string; agents: unknown; projectId?: string | null }>(rows: T[], f: { agent?: string | null; only?: string; scope?: KbScope }): T[] {
+export function visibleBases<T extends { id: string; name: string; agents: unknown; projectId?: string | null; archivedAt?: Date | null }>(rows: T[], f: { agent?: string | null; only?: string; scope?: KbScope }): T[] {
   return rows.filter((r) => {
     if (f.only && r.name !== f.only && r.id !== f.only) return false;
-    if (f.scope && (r.projectId ?? null) !== null && r.projectId !== f.scope.projectId) return false;
+    if (r.archivedAt) return false;
+    if (f.scope?.kbIds) {
+      if (!f.scope.kbIds.includes(r.id)) return false;
+    } else if (f.scope && (r.projectId ?? null) !== null && r.projectId !== f.scope.projectId) return false;
     if (f.agent === undefined) return true;
     const agents = Array.isArray(r.agents) ? (r.agents as unknown[]).map(String) : [];
     return agents.length === 0 || (typeof f.agent === 'string' && f.agent !== '' && agents.includes(f.agent));

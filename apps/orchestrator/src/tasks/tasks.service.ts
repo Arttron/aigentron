@@ -1,3 +1,4 @@
+import { KnowledgeService } from '../knowledge/knowledge.service';
 import { ESCALATION_TAIL_MARK, FAN_IN_TAIL_MARK, subtaskBlock } from './subtask-report';
 import { messageLink } from './message-link';
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -208,6 +209,19 @@ export class TasksService {
     );
   }
 
+  /** The bases connected to this very task (`null` = none chosen: the global bases and the project's). The next run of it (a follow-up, a retry) uses a changed list. */
+  async getKnowledge(id: string): Promise<{ knowledgeBases: string[] | null }> {
+    const row = await this.get(id);
+    return { knowledgeBases: await this.moduleRef.get(KnowledgeService, { strict: false }).namesOf((row as { knowledgeBases?: string | null }).knowledgeBases ?? null) };
+  }
+
+  async setKnowledge(id: string, names: string[] | null): Promise<{ knowledgeBases: string[] | null }> {
+    await this.get(id);
+    const json = names === null ? null : await this.moduleRef.get(KnowledgeService, { strict: false }).resolveForTask(names);
+    await this.prisma.task.update({ where: { id }, data: { knowledgeBases: json } });
+    return this.getKnowledge(id);
+  }
+
   async create(dto: CreateTaskDto, createdById?: string, opts: { byAgent?: boolean; waitingFor?: string[] } = {}) {
     // A subtask's parent must exist; reject a dangling parentId early. A subtask is in its parent's project
     // (create_subtask does not change the project); otherwise the given slug (archived → 400), else the default.
@@ -235,9 +249,11 @@ export class TasksService {
     const given = dto.title?.trim();
     const title = given || fallbackTitle(dto.prompt);
 
+    const knowledgeBases = dto.knowledgeBases === undefined ? null : await this.moduleRef.get(KnowledgeService, { strict: false }).resolveForTask(dto.knowledgeBases);
     const task = await this.prisma.task.create({
       data: {
         prompt: dto.prompt,
+        knowledgeBases,
         title,
         titleState: titleStateFor({ given: Boolean(given), byAgent: opts.byAgent }),
         kind: (dto as { kind?: string }).kind === 'discussion' ? 'discussion' : dto.kind === 'ask' ? 'ask' : 'task',

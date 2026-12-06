@@ -21,7 +21,7 @@ everything made before projects is) or belong to one project (visible only to it
 `<project dir>/library/` (`docs/resources.md`), its bases carry `KnowledgeBase.projectId` (`docs/knowledge-base.md`). `GET /api/projects`
 and `GET /api/projects/:slug` count them in `counts.resources` / `counts.knowledge` (own items only, next to `active` / `total` tasks).
 `DELETE /api/projects/:slug` takes `{ knowledge: 'keep' | 'delete', resources: 'keep' | 'delete' }` (body or query; default keep: the
-bases become global, the library's items move into the global library under a folder named after the project); it is still a 409 while
+bases are archived — hidden, restorable on the Knowledge page — and the library's items move into the global library under a folder named after the project); it is still a 409 while
 the project has active tasks, and the project's finished tasks move to the default project.
 
 ## Repository settings (per project)

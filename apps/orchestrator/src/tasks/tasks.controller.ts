@@ -56,6 +56,21 @@ export class TasksController {
     return this.tasks.start(id, dto.attachments);
   }
 
+  /** Knowledge bases connected to the task (its subtasks get them too). `null` = none chosen: the global bases and the project's. */
+  @Get(':id/knowledge')
+  @UseGuards(RolesGuard)
+  @Roles('reviewer', 'task_setter', 'operator', 'admin')
+  knowledge(@Param('id') id: string) {
+    return this.tasks.getKnowledge(id);
+  }
+
+  @Post(':id/knowledge')
+  @UseGuards(RolesGuard)
+  @Roles('task_setter', 'operator', 'admin')
+  setKnowledge(@Param('id') id: string, @Body() body: { knowledgeBases?: string[] | null }) {
+    return this.tasks.setKnowledge(id, Array.isArray(body?.knowledgeBases) ? body.knowledgeBases.map(String) : null);
+  }
+
   /** The person accepts the task as finished (`review` / `blocked` / `stalled` / `failed` → `done`). */
   @Post(':id/done')
   @UseGuards(RolesGuard)

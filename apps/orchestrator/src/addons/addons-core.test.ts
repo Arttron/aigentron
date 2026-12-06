@@ -8,6 +8,7 @@ import {
   formatDuration,
   forwardRequestHeaders,
   isViewPath,
+  BUILTIN_DESCRIPTORS,
   parseDescriptor,
   parseEndpoint,
   parseState,
@@ -229,5 +230,18 @@ describe('an add-on with an API port (the local voice server)', () => {
   });
   it('refuses a public address', () => {
     expect(parseState({ ...voice, endpoints: { api: 'http://example.com:8880/v1' } }, 'voice').ok).toBe(false);
+  });
+});
+
+describe('the Docling add-on (document reader)', () => {
+  const docling = { name: 'docling', enabled: true, backend: 'bare', version: '1', endpoints: { api: 'http://127.0.0.1:5001' } };
+  it('is in the catalog with its API port and needs the host (bare) install', () => {
+    const d = BUILTIN_DESCRIPTORS.find((x) => x.name === 'docling');
+    expect(d).toMatchObject({ ports: { api: 5001 }, backends: ['bare'] });
+  });
+  it('reads its endpoint (no /v1 suffix) and refuses a public address', () => {
+    const r = parseState(docling, 'docling');
+    expect(r.ok && r.value.endpoints.api).toBe('http://127.0.0.1:5001');
+    expect(parseState({ ...docling, endpoints: { api: 'http://example.com:5001' } }, 'docling').ok).toBe(false);
   });
 });

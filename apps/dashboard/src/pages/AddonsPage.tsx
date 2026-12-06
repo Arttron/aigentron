@@ -6,6 +6,7 @@ import { AppHeader, BackLink, Tabs, type TabDef } from '@/components/ui';
 import { BrowserAddonPanel } from './BrowserPage';
 import { PlaywrightAddonPanel } from './PlaywrightAddonPanel';
 import { VoiceAddonPanel } from './VoiceAddonPanel';
+import { DoclingAddonPanel } from './DoclingAddonPanel';
 import { ExtensionSettings } from '@/components/settings/ExtensionSettings';
 import { LocalAgentSettings } from '@/components/settings/LocalAgentSettings';
 import { ProxyConnections } from '@/components/settings/ProxyConnections';
@@ -14,6 +15,7 @@ const TABS = [
   { id: 'browser', label: '🌐 Browser' },
   { id: 'playwright', label: '🎭 Playwright' },
   { id: 'voice', label: '🎙 Voice' },
+  { id: 'docling', label: '📄 Docling' },
   { id: 'extension', label: '🔌 Extension' },
   { id: 'local-agent', label: '💻 Local agent' },
 ] as const satisfies ReadonlyArray<TabDef<string>>;
@@ -43,6 +45,7 @@ export function AddonsPage() {
       {tab === 'playwright' && <PlaywrightAddonPanel />}
       {tab === 'playwright' && <ProxyConnections />}
       {tab === 'voice' && <VoiceAddonPanel />}
+      {tab === 'docling' && <DoclingAddonPanel />}
       {tab === 'extension' && <ExtensionSettings />}
       {tab === 'local-agent' && <LocalAgentSettings />}
     </>

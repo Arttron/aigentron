@@ -17,7 +17,7 @@ export function AskModelSettings() {
       .then(([s, p]) => {
         setSaved(s.askModel ?? '');
         setValue(s.askModel ?? '');
-        setProviders(p.filter((x) => x.type !== 'embeddings').map((x) => x.name));
+        setProviders(p.filter((x) => x.type !== 'embeddings' && x.type !== 'rerank').map((x) => x.name));
       })
       .catch((e) => setMsg({ ok: false, text: (e as Error).message }));
   }, []);

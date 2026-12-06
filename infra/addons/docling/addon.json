@@ -1,0 +1,14 @@
+{
+  "name": "docling",
+  "title": "Document reader (Docling)",
+  "description": "Reads PDF and Word files with Docling — headings, tables and scanned pages (OCR) — and turns them into Markdown for the knowledge bases. Runs on this machine; documents do not leave it.",
+  "version": "1",
+  "requires": {
+    "ramMb": 6144,
+    "diskMb": 6000
+  },
+  "ports": {
+    "api": 5001
+  },
+  "backends": ["bare"]
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type AgentInfo, type KbChunking, type KbDoc, type KbHit, type KbInfo, type ProviderInfo, type ResourceInfo } from '@/lib/api';
+import { api, errMsg, type AgentInfo, type KbChunking, type KbDoc, type KbHit, type KbInfo, type ProviderInfo, type ResourceInfo } from '@/lib/api';
 import { usePolling } from '@/lib/use-polling';
 import { AppHeader, BackLink, Button, Card, CheckboxGroup, ErrorText, Field, Modal, Muted, Row, SectionTitle } from '@/components/ui';
 import { ModelSelect } from '@/components/ModelSelect';
@@ -20,7 +20,11 @@ interface Draft {
   chunking: KbChunking;
   agentWrite: boolean;
   embedProvider: string;
+  /** a model chosen by hand (else the provider's default is used and recorded on save) */
+  embedCustom: boolean;
   embedModel: string;
+  rerankProvider: string;
+  rerankModel: string;
   /** The project's slug; null = global. */
   project: string | null;
 }
@@ -31,6 +35,9 @@ const clean = (e: unknown) => (e as Error).message.replace(/^\d+ [^—]*— /, '
 type Doc = KbDoc & { status?: 'processing' | 'ready' | 'error'; error?: string };
 const STATUS_LABEL: Record<NonNullable<Doc['status']>, string> = { processing: '⏳ processing', ready: '✓ ready', error: '⚠ failed' };
 
+/** How a base searches: keywords only, keywords + meaning with the provider's default model (recorded in the index when saved), or with a chosen model. */
+const mode = (d: { embedProvider: string; embedCustom: boolean }): 'keyword' | 'default' | 'custom' => (!d.embedProvider ? 'keyword' : d.embedCustom ? 'custom' : 'default');
+
 /** Knowledge bases: big reference material agents search (BM25, plus meaning-based search when an embedding model is set). */
 export function KnowledgePage() {
   const sc = useScope('knowledge');
@@ -39,7 +46,11 @@ export function KnowledgePage() {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [picked, setCurrent] = useState<string | null>(null);
-  const bases = useMemo(() => filterByScope(allBases, sc.scope), [allBases, sc.scope]);
+  const archived = useMemo(() => allBases.filter((b) => b.archivedAt), [allBases]);
+  const bases = useMemo(() => filterByScope(
+    allBases.filter((b) => !b.archivedAt),
+    sc.scope,
+  ), [allBases, sc.scope]);
   // the picked base if the scope shows it, else the first one shown
   const current = bases.find((b) => b.name === picked)?.name ?? bases[0]?.name ?? null;
   const [docs, setDocs] = useState<Doc[]>([]);
@@ -130,8 +141,8 @@ export function KnowledgePage() {
   const edit = (b?: KbInfo) =>
     setDraft(
       b
-        ? { name: b.name, isNew: false, description: b.description, agents: b.agents, chunking: b.chunking, agentWrite: b.agentWrite, embedProvider: b.embedProvider ?? '', embedModel: b.embedModel ?? '', project: b.project ?? null }
-        : { name: '', isNew: true, description: '', agents: [], chunking: DEFAULT_CHUNKING, agentWrite: false, embedProvider: '', embedModel: '', project: targetProject(sc.scope, addTo) },
+        ? { name: b.name, isNew: false, description: b.description, agents: b.agents, chunking: b.chunking, agentWrite: b.agentWrite, embedProvider: b.embedProvider ?? '', embedModel: b.embedModel ?? '', embedCustom: Boolean(b.embedModel), rerankProvider: b.rerankProvider ?? '', rerankModel: b.rerankModel ?? '', project: b.project ?? null }
+        : { name: '', isNew: true, description: '', agents: [], chunking: DEFAULT_CHUNKING, agentWrite: false, embedProvider: '', embedModel: '', embedCustom: false, rerankProvider: '', rerankModel: '', project: targetProject(sc.scope, addTo) },
     );
 
   const save = () =>
@@ -139,10 +150,10 @@ export function KnowledgePage() {
       if (!draft) return;
       const body = { description: draft.description, agents: draft.agents, chunking: draft.chunking, agentWrite: draft.agentWrite };
       if (draft.isNew) {
-        const created = await api.createKb({ ...body, name: draft.name, ...(draft.project ? { project: draft.project } : {}), ...(draft.embedProvider ? { embedProvider: draft.embedProvider, embedModel: draft.embedModel || undefined } : {}) });
+        const created = await api.createKb({ ...body, name: draft.name, ...(draft.project ? { project: draft.project } : {}), ...(draft.embedProvider ? { embedProvider: draft.embedProvider, embedModel: (draft.embedCustom && draft.embedModel) || undefined } : {}), ...(draft.rerankProvider ? { rerankProvider: draft.rerankProvider, rerankModel: draft.rerankModel || undefined } : {}) });
         setCurrent(created.name);
       } else {
-        await api.updateKb(draft.name, { ...body, ...(draft.project !== (allBases.find((b) => b.name === draft.name)?.project ?? null) ? { project: draft.project } : {}), embedProvider: draft.embedProvider || null, embedModel: draft.embedProvider ? draft.embedModel || undefined : null });
+        await api.updateKb(draft.name, { ...body, ...(draft.project !== (allBases.find((b) => b.name === draft.name)?.project ?? null) ? { project: draft.project } : {}), embedProvider: draft.embedProvider || null, embedModel: draft.embedProvider ? (draft.embedCustom && draft.embedModel) || undefined : null, rerankProvider: draft.rerankProvider || null, rerankModel: draft.rerankProvider ? draft.rerankModel || undefined : null });
       }
       setDraft(null);
     });
@@ -160,8 +171,10 @@ export function KnowledgePage() {
   }, [chunkingKey, sample]);
 
   // providers of type "embeddings" first
-  const embedders = providers
-    .filter((p) => p.kind !== 'anthropic' && p.kind !== 'codex' && p.authMode !== 'oauth-token')
+  const usable = providers.filter((p) => p.kind !== 'anthropic' && p.kind !== 'codex' && p.authMode !== 'oauth-token');
+  const rerankers = [...usable].sort((a, b) => Number(b.type === 'rerank') - Number(a.type === 'rerank'));
+  const embedders = usable
+    .filter((p) => p.type !== 'rerank')
     .sort((a, b) => Number(b.type === 'embeddings') - Number(a.type === 'embeddings'));
 
   return (
@@ -192,7 +205,7 @@ export function KnowledgePage() {
                   <span>
                     {b.docs} doc · {b.chunks} passages
                   </span>
-                  <span>{b.embedProvider ? (b.embedded < b.chunks ? `🧠 semantic ${b.embedded}/${b.chunks}…` : '🧠 semantic on') : '🔤 keyword'}</span>
+                  <span>{b.embedProvider ? (b.embedded < b.chunks ? `🧠 semantic ${b.embedded}/${b.chunks}…` : '🧠 semantic on') : '🔤 keyword'}{b.rerankProvider ? ' · ⇅ rerank' : ''}</span>
                   <span>{b.agents.length ? `for: ${b.agents.join(', ')}` : 'for all agents'}</span>
                   <ScopeBadge project={b.project} state={sc} />
                 </span>
@@ -205,6 +218,42 @@ export function KnowledgePage() {
         {error && <ErrorText>{error}</ErrorText>}
         {info && <Muted>{info}</Muted>}
       </Card>
+
+      {archived.length > 0 && (
+        <Card>
+          <SectionTitle>Archive</SectionTitle>
+          <Muted>Bases of deleted projects. Agents and search do not see them. Restore one as a global base, or delete it for good.</Muted>
+          {archived.map((b) => (
+            <Row key={b.id} spaceBetween wrap>
+              <span>
+                <strong>{b.name}</strong> <Muted>{b.docs} doc · {b.chunks} passages{b.archivedFrom ? ` · from project “${b.archivedFrom}”` : ''}</Muted>
+              </span>
+              <Row>
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void api.restoreKb(b.name).then(() => api.listKb().then(setBases)).catch((e) => setError(errMsg(e))).finally(() => setBusy(false));
+                  }}
+                >
+                  Restore
+                </Button>
+                <Button
+                  variant="red"
+                  disabled={busy}
+                  onClick={() => {
+                    if (!window.confirm(`Delete “${b.name}” and its ${b.docs} documents for good?`)) return;
+                    setBusy(true);
+                    void api.deleteKb(b.name).then(() => api.listKb().then(setBases)).catch((e) => setError(errMsg(e))).finally(() => setBusy(false));
+                  }}
+                >
+                  Delete
+                </Button>
+              </Row>
+            </Row>
+          ))}
+        </Card>
+      )}
 
       {open && (
         <Card>
@@ -451,30 +500,79 @@ export function KnowledgePage() {
           <SectionTitle>Search by meaning (optional)</SectionTitle>
           <Muted>
             Keyword search always works. With an embedding model the base also finds passages by meaning (“floor base” ↔ “screed”) — it costs a few cents per million words and the text is sent to that
-            provider. Switching the model re-indexes the base.
+            provider. The default model is fixed in the index when you save, so changing a provider’s default later does not silently switch existing bases; switching a base’s model re-indexes it.
+          </Muted>
+          <Field label="Search mode">
+            <select
+              value={mode(draft)}
+              onChange={(e) => {
+                const m = e.target.value;
+                if (m === 'keyword') setDraft({ ...draft, embedProvider: '', embedModel: '', embedCustom: false });
+                else setDraft({ ...draft, embedProvider: draft.embedProvider || embedders[0]?.name || '', embedCustom: m === 'custom' });
+              }}
+            >
+              <option value="keyword">Keywords only (BM25)</option>
+              <option value="default" disabled={embedders.length === 0}>Keywords + meaning, the provider’s default model</option>
+              <option value="custom" disabled={embedders.length === 0}>Keywords + meaning, a model of my choice</option>
+            </select>
+          </Field>
+          {mode(draft) !== 'keyword' && (
+            <div className={styles.grid2}>
+              <Field label="Provider">
+                <select value={draft.embedProvider} onChange={(e) => setDraft({ ...draft, embedProvider: e.target.value })}>
+                  {embedders.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.name}
+                      {p.type === 'embeddings' ? ` (embeddings${p.model ? ` · ${p.model}` : ''})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {mode(draft) === 'custom' && (
+                <Field label="Embedding model">
+                  <ModelSelect
+                    provider={draft.embedProvider}
+                    value={draft.embedModel}
+                    onChange={(m) => setDraft({ ...draft, embedModel: m })}
+                    suggestions={['text-embedding-3-small', 'text-embedding-3-large', 'bge-m3', 'multilingual-e5-large', 'nomic-embed-text']}
+                    match={/embed|bge|minilm|e5|gte|nomic/i}
+                    placeholder="— choose a model —"
+                  />
+                </Field>
+              )}
+            </div>
+          )}
+          <SectionTitle>Reranker (optional)</SectionTitle>
+          <Muted>
+            A second pass: the best passages found by keywords and meaning are re-read together with the question by a reranking model, which puts the truly relevant ones first. It helps most for questions in other
+            languages than the documents and for numbered clauses. Use a multilingual model (bge-reranker-v2-m3, jina-reranker-v2-base-multilingual, Cohere rerank-multilingual). The passages are sent to that provider; if it
+            is down or slow, the search keeps the first-pass order. No re-indexing is needed.
           </Muted>
           <div className={styles.grid2}>
-            <Field label="Provider">
-              <select value={draft.embedProvider} onChange={(e) => setDraft({ ...draft, embedProvider: e.target.value })}>
-                <option value="">— keyword search only —</option>
-                {embedders.map((p) => (
+            <Field label="Reranker provider">
+              <select value={draft.rerankProvider} onChange={(e) => setDraft({ ...draft, rerankProvider: e.target.value })}>
+                <option value="">— no reranking —</option>
+                {rerankers.map((p) => (
                   <option key={p.name} value={p.name}>
                     {p.name}
-                    {p.type === 'embeddings' ? ` (embeddings${p.model ? ` · ${p.model}` : ''})` : ''}
+                    {p.type === 'rerank' ? ` (rerank${p.model ? ` · ${p.model}` : ''})` : ''}
                   </option>
                 ))}
               </select>
             </Field>
-            {draft.embedProvider && (
-              <Field label="Embedding model (empty = default)">
-                <ModelSelect
-                  provider={draft.embedProvider}
-                  value={draft.embedModel}
-                  onChange={(m) => setDraft({ ...draft, embedModel: m })}
-                  suggestions={['text-embedding-3-small', 'text-embedding-3-large', 'nomic-embed-text', 'bge-m3']}
-                  match={/embed|bge|minilm|e5|gte|nomic/i}
+            {draft.rerankProvider && (
+              <Field label="Reranker model (empty = the provider's default)">
+                <input
+                  value={draft.rerankModel}
+                  onChange={(e) => setDraft({ ...draft, rerankModel: e.target.value })}
+                  list="rerank-models"
                   placeholder="— default for this provider —"
                 />
+                <datalist id="rerank-models">
+                  {['bge-reranker-v2-m3', 'jina-reranker-v2-base-multilingual', 'rerank-multilingual-v3.0', 'rerank-v3.5'].map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
               </Field>
             )}
           </div>

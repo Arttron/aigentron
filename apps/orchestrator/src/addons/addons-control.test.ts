@@ -11,6 +11,7 @@ describe('controlPlan', () => {
   it('start / stop / restart of an installed, enabled, host-installed single-service add-on', () => {
     for (const a of ['start', 'stop', 'restart']) expect(controlPlan('playwright', a, on)).toEqual({ ok: true, action: a, units: ['aigentron-playwright.service'] });
     expect(controlPlan('voice', 'restart', on)).toMatchObject({ ok: true, units: ['aigentron-voice.service'] });
+    expect(controlPlan('docling', 'restart', on)).toMatchObject({ ok: true, units: ['aigentron-docling.service'] });
   });
   it('refuses anything else, with the reason', () => {
     expect(controlPlan('playwright', 'reload', on)).toMatchObject({ ok: false, error: expect.stringContaining('start, stop or restart') });

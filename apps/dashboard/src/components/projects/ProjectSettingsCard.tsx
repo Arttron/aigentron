@@ -180,7 +180,7 @@ export function ProjectSettingsCard({ project, defaultIsolation, onSaved, onDele
             {project.counts?.resources !== undefined && ` (${project.counts.resources})`}
           </label>
           <Muted className={styles.note} style={{ minHeight: '4.2em' }}>
-            Left unticked, they are kept and become global — every agent of every project sees them. The project’s library folder is kept under the global library.
+            Left unticked, they are archived — hidden from agents and search, and can be restored on the Knowledge page. The project’s library folder is kept under the global library.
           </Muted>
           {dangerError && <ErrorText>{dangerError}</ErrorText>}
           <Row>

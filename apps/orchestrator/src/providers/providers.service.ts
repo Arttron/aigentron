@@ -1,3 +1,4 @@
+import { parseRerankResponse } from '../knowledge/rerank-core';
 import { ConflictException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import { compareModelCost, describeModel, type ModelInfo, type Provider } from '@lds/shared';
 import { PrismaService } from '../prisma/prisma.service';
@@ -12,7 +13,7 @@ type ProviderRow = NonNullable<Awaited<ReturnType<PrismaService['provider']['fin
 
 export interface ProviderPatch {
   kind?: string;
-  /** "chat" (default) | "embeddings" — see the Provider model. */
+  /** "chat" (default) | "embeddings" | "rerank" — see the Provider model. */
   type?: string;
   baseUrl?: string | null;
   model?: string;
@@ -81,7 +82,7 @@ export class ProvidersService implements OnModuleInit {
    */
   private async syncRoute(row: ProviderRow): Promise<void> {
     if (!this.litellm.enabled) return;
-    if (row.type === 'embeddings') return; // an embeddings provider has no chat route
+    if (row.type === 'embeddings' || row.type === 'rerank') return; // not a chat model: no chat route
     if (row.kind === 'codex') return; // Codex runs on its own runtime — no LiteLLM route
     try {
       await this.litellm.deleteRoutesFor(row.name);
@@ -210,6 +211,16 @@ export class ProvidersService implements OnModuleInit {
     return { url: e.url.replace(/\/chat\/completions$/, '/embeddings'), headers: e.headers, model: e.model };
   }
 
+  /**
+   * Where to send a RERANK request: `<base>/rerank` of an OpenAI-style server (Cohere, Jina, Voyage, a local text-embeddings-inference / Infinity
+   * running bge-reranker-v2-m3 …). The body carries both `documents` (Cohere / Jina / Infinity) and `texts` (text-embeddings-inference).
+   */
+  async rerankEndpoint(name: string, model?: string): Promise<{ url: string; headers: Record<string, string>; model: string }> {
+    const e = await this.chatEndpoint(name, model);
+    if (e.style !== 'openai') throw new Error(`Provider "${name}" (${e.kind}) has no rerank API. Use an OpenAI-compatible provider whose base URL serves /rerank.`);
+    return { url: e.url.replace(/\/chat\/completions$/, '/rerank'), headers: e.headers, model: e.model };
+  }
+
   /** Shared Provider shape for resolveProvider. */
   async get(name: string): Promise<Provider> {
     return toProvider(await this.getRow(name));
@@ -261,9 +272,31 @@ export class ProvidersService implements OnModuleInit {
    * `/chat/completions` with a Bearer key; Anthropic (and local/proxy endpoints
    * the agent SDK talks to) speak `/v1/messages` with x-api-key/anthropic-version.
    */
+  /** A provider of type embeddings / rerank is tried on its own endpoint (`/embeddings`, `/rerank`) — never as a chat. */
+  private async testService(name: string, type: 'embeddings' | 'rerank', model: string): Promise<ProviderTestResult> {
+    const started = Date.now();
+    try {
+      const ep = type === 'embeddings' ? await this.embeddingEndpoint(name, model) : await this.rerankEndpoint(name, model);
+      const body = type === 'embeddings' ? { model: ep.model, input: ['test'] } : { model: ep.model, query: 'test', documents: ['alpha', 'beta'], texts: ['alpha', 'beta'], top_n: 2 };
+      const res = await fetch(ep.url, { method: 'POST', headers: { ...ep.headers, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+      const text = await res.text();
+      const latencyMs = Date.now() - started;
+      if (!res.ok) return { ok: false, status: res.status, latencyMs, error: `${ep.url}: HTTP ${res.status} ${text.slice(0, 200)}` };
+      const json = JSON.parse(text) as unknown;
+      if (type === 'embeddings') {
+        const dim = ((json as { data?: { embedding?: unknown[] }[] }).data?.[0]?.embedding ?? (json as { embeddings?: unknown[][] }).embeddings?.[0] ?? []).length;
+        return dim ? { ok: true, model: ep.model, latencyMs, reply: `a vector of ${dim} numbers` } : { ok: false, latencyMs, error: 'the endpoint answered, but returned no vector' };
+      }
+      return parseRerankResponse(json, 2).length ? { ok: true, model: ep.model, latencyMs, reply: 'scores returned' } : { ok: false, latencyMs, error: 'the endpoint answered, but returned no scores' };
+    } catch (e) {
+      return { ok: false, latencyMs: Date.now() - started, error: (e as Error).message };
+    }
+  }
+
   async test(name: string): Promise<ProviderTestResult> {
     const p = toProvider(await this.getRow(name));
     if (!p.model) return { ok: false, error: `provider "${name}" has no model` };
+    if (p.type === 'embeddings' || p.type === 'rerank') return this.testService(p.name, p.type, p.model);
     if (p.kind === 'codex') {
       if (p.authMode === 'api-key') {
         return p.secret
@@ -651,7 +684,7 @@ function toProvider(row: ProviderRow): Provider {
   return {
     name: row.name,
     kind: row.kind,
-    type: row.type === 'embeddings' ? 'embeddings' : 'chat',
+    type: row.type === 'embeddings' || row.type === 'rerank' ? row.type : 'chat',
     baseUrl: row.baseUrl,
     model: row.model,
     authMode: (KNOWN_AUTH_MODES as readonly string[]).includes(row.authMode)

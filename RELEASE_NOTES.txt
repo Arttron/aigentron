@@ -1,3 +1,16 @@
+Aigentron v0.2.13
+
+For people who are not programmers: better search in knowledge bases, documents read by Docling, and you choose which knowledge bases a task may use.
+
+New
+- Reranker. A knowledge base can name a reranking model (a provider of type "rerank"). It re-reads the best passages together with the question and puts the truly relevant ones first, which helps most for questions in another language than the documents. If it is slow or down, the search quietly keeps the usual order and says so.
+- Docling add-on (Add-ons tab). It reads PDF and Word files properly: headings, tables and scanned pages (text recognition in Lithuanian, Russian and English). If it is off or fails, the old reader is used, so nothing stops working.
+- A knowledge base now has a clear choice of search: keywords only, keywords + meaning with the provider's default model, or with a model you pick. The default model is written into the base when you save, so changing a provider's default later never switches existing bases by surprise.
+- The Test button of an embeddings or rerank provider now really tries that service and shows the size of the vector or the scores.
+- You choose which knowledge bases a task may search: tick them when you create the task, or change them on the task page. Its subtasks get the same bases. Tasks created without a choice work as before (global bases and the project's).
+- Deleting a project no longer turns its knowledge bases into global ones. They go to an Archive on the Knowledge page, hidden from agents, and can be restored or deleted there.
+- For people who tune search: scripts/kb-eval.mjs measures how often the right document is found (Recall, MRR, speed) for keywords, meaning and reranker, so you can see whether a reranker is worth it.
+
 Aigentron v0.2.12
 
 For people who are not programmers: a chat in every project, a type for providers, and a search that no longer waits for a broken service.

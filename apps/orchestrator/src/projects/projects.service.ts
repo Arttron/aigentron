@@ -431,7 +431,7 @@ export class ProjectsService implements OnModuleInit {
   /**
    * Delete a project row. Refused for the default project and while the project has active tasks; its finished
    * tasks move to the default project (history is kept), its schedules let go of it (FK set-null). Its own library and
-   * knowledge bases: `keep` (the default) makes the bases global (FK set-null) and moves the library's items into the
+   * knowledge bases: `keep` (the default) archives the bases (hidden, restorable from the Knowledge page) and moves the library's items into the
    * global library under `files/<slug>/`; `delete` removes them. The folder on disk is NOT removed in this round
    * (a later round moves it to a trash folder).
    */
@@ -444,7 +444,7 @@ export class ProjectsService implements OnModuleInit {
     if (active) throw new ConflictException(`project "${slug}" still has ${active} active task(s) — finish or cancel them first`);
     // the library first (files move while the row still exists), then the bases, then the row (SET NULL frees what is left)
     const resources = (await this.resources?.releaseProject(cur, resourcesMode)) ?? { moved: 0, deleted: 0 };
-    const knowledge = (await this.knowledge?.releaseProject(cur.id, knowledgeMode)) ?? { released: 0, deleted: 0 };
+    const knowledge = (await this.knowledge?.releaseProject(cur.id, knowledgeMode, cur.name)) ?? { released: 0, deleted: 0 };
     const moved = await this.prisma.task.updateMany({ where: { projectId: cur.id }, data: { projectId: DEFAULT_PROJECT_ID } });
     await this.prisma.project.delete({ where: { id: cur.id } });
     dropProjectLabel(cur.id);

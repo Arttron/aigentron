@@ -52,6 +52,13 @@ export class CreateTaskDto {
   @IsIn(['task', 'ask'])
   kind?: 'task' | 'ask';
 
+  /** Knowledge bases (names) connected to the task; its subtasks get them too. Absent = the global bases and the project's. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  knowledgeBases?: string[];
+
   /** Parent task id when creating a subtask (decomposition). */
   @IsOptional()
   @IsString()

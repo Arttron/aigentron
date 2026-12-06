@@ -43,4 +43,17 @@ describe('visibleBases', () => {
   it('rows without a projectId column (older fakes / rows) count as global', () => {
     expect(names(visibleBases([{ id: 'x', name: 'legacy', agents: [] }], { agent: 'pm', scope: { projectId: 'A' } }))).toEqual(['legacy']);
   });
+
+  it('archived bases are never visible, whatever the scope', () => {
+    const arch = [{ ...base('old', null), archivedAt: new Date() }, base('live', null)];
+    expect(names(visibleBases(arch, { agent: 'pm', scope: { projectId: 'A' } }))).toEqual(['live']);
+    expect(names(visibleBases(arch, { agent: undefined }))).toEqual(['live']);
+  });
+
+  it('connected bases (kbIds) replace the project rule: only those, from any project, still behind the agent filter', () => {
+    const scope = { projectId: 'A', kbIds: ['id-b-open', 'id-global-pm', 'id-a-pm'] };
+    expect(names(visibleBases(rows, { agent: 'pm', scope }))).toEqual(['global-pm', 'a-pm', 'b-open']);
+    expect(names(visibleBases(rows, { agent: 'dev', scope }))).toEqual(['b-open']);
+    expect(names(visibleBases(rows, { agent: 'pm', scope: { projectId: 'A', kbIds: [] } }))).toEqual([]); // chosen: none
+  });
 });

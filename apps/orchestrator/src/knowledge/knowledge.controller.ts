@@ -51,6 +51,22 @@ export class KnowledgeController {
     return this.kb.update(name, body as never);
   }
 
+  /** Put a base away: hidden from agents and search until restored. */
+  @Post(':name/archive')
+  @UseGuards(RolesGuard)
+  @Roles('operator', 'admin')
+  archive(@Param('name') name: string) {
+    return this.kb.archive(name);
+  }
+
+  /** Bring an archived base back (`project`: a slug, or empty for a global base). */
+  @Post(':name/restore')
+  @UseGuards(RolesGuard)
+  @Roles('operator', 'admin')
+  restore(@Param('name') name: string, @Body() body: { project?: string | null }) {
+    return this.kb.restore(name, body?.project ?? null);
+  }
+
   @Delete(':name')
   @UseGuards(RolesGuard)
   @Roles('operator', 'admin')
@@ -123,8 +139,9 @@ export class KnowledgeController {
   @Post(':name/search')
   @UseGuards(RolesGuard)
   @Roles('reviewer', 'task_setter', 'operator', 'admin')
-  search(@Param('name') name: string, @Body() body: { query?: string; limit?: number }) {
-    return this.kb.search(String(body?.query ?? ''), { kb: name, limit: body?.limit });
+  search(@Param('name') name: string, @Body() body: { query?: string; limit?: number; mode?: string }) {
+    const mode = body?.mode === 'keyword' || body?.mode === 'hybrid' || body?.mode === 'rerank' ? body.mode : undefined;
+    return this.kb.search(String(body?.query ?? ''), { kb: name, limit: body?.limit, mode });
   }
 
   /** (Re)make the vectors of chunks that have none — after a failed run or a change of embedding model. */

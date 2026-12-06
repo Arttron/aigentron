@@ -121,9 +121,15 @@ export function ProviderForm({
         <select value={values.type} onChange={(e) => set('type', e.target.value as ProviderType)}>
           <option value="chat">chat — agents, chat, ask</option>
           <option value="embeddings">embeddings — knowledge-base search by meaning</option>
+          <option value="rerank">rerank — a second pass that sorts search results</option>
         </select>
         {values.type === 'embeddings' && (
-          <Muted className={styles.note}>The default model below is then the embedding model (e.g. text-embedding-3-small, nomic-embed-text). Pick this provider in a knowledge base.</Muted>
+          <Muted className={styles.note}>The default model below is then the embedding model (e.g. bge-m3, text-embedding-3-small, nomic-embed-text). Pick this provider in a knowledge base.</Muted>
+        )}
+        {values.type === 'rerank' && (
+          <Muted className={styles.note}>
+            The server must answer at Base URL + /rerank (Cohere, Jina, Voyage, or a local text-embeddings-inference / Infinity). The default model below is then the reranking model (e.g. bge-reranker-v2-m3). Pick this provider in a knowledge base.
+          </Muted>
         )}
       </Field>
       <Field label="Kind (upstream family — sets the LiteLLM backend)">

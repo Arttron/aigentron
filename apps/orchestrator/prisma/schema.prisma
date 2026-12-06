@@ -282,6 +282,8 @@ model Task {
   waitingFor String @default("[]")
   // approvals for this task and its subtasks: ask | off; null = follow the project / global setting
   approvalMode String?
+  // Knowledge bases connected to this task, as a JSON array of base ids; its subtasks get them too. null = not chosen: the task sees the global bases and its project's (as before).
+  knowledgeBases String?
 
   sessions  AgentSession[]
   approvals ApprovalRequest[]
@@ -413,11 +415,18 @@ model KnowledgeBase {
   embedProvider String?
   embedModel    String?
   embedDim      Int?
+  // optional reranker (second pass over the best passages): provider of type "rerank" + model; no vectors depend on it
+  rerankProvider String?
+  rerankModel    String?
   // agents may add notes themselves (kb_add)
   agentWrite  Boolean  @default(false)
   // a base the platform itself keeps (the administrator's reference): read-only for people and agents, refreshed from the shipped files at start
   system      Boolean  @default(false)
-  // the project the base belongs to; null = global (visible to every project). A deleted project's bases become global.
+  // set when the project the base belonged to was deleted (or the base was archived by hand): the base is hidden from agents and search, kept until restored or deleted
+  archivedAt   DateTime?
+  // the name of the project it came from (the project row itself is gone by then)
+  archivedFrom String?
+  // the project the base belongs to; null = global (visible to every project)
   projectId   String?
   project     Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
   createdAt   DateTime @default(now())

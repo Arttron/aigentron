@@ -13,6 +13,7 @@ import { offeredAgents, pickProject, readProjectPref, writeProjectPref } from '@
 import { Card, SectionTitle, Row, Button, Muted, ErrorText, HiddenFileInput } from '@/components/ui';
 import { DiscussionModal } from '@/components/DiscussionModal';
 import { TaskReferencePicker } from './TaskReferencePicker';
+import { KbPicker, readKbPref, writeKbPref } from './KbPicker';
 import styles from './CreateTaskForm.module.css';
 
 export function CreateTaskForm({ onCreated, projects = [], contextProject = '' }: { onCreated?: () => void; projects?: Project[]; /** the project the page is set to ('' = all): a new task goes there and the form does not ask */ contextProject?: string }) {
@@ -32,6 +33,7 @@ export function CreateTaskForm({ onCreated, projects = [], contextProject = '' }
   const [defaultAgent, setDefaultAgent] = useState('');
   const [staged, setStaged] = useState<File[]>([]);
   const [references, setReferences] = useState<string[]>([]);
+  const [kbs, setKbs] = useState<string[]>(() => readKbPref());
   const [showRefs, setShowRefs] = useState(false);
   const [projectPick, setProjectPick] = useState<string>(() => readProjectPref() ?? '');
   const [busy, setBusy] = useState(false);
@@ -100,9 +102,11 @@ export function CreateTaskForm({ onCreated, projects = [], contextProject = '' }
         autostart: staged.length === 0,
         references: references.length ? references : undefined,
         project: projects.length > 1 ? project : undefined,
+        knowledgeBases: kbs,
         ...(question ? { kind: 'ask' as const } : {}),
       });
       createdId = task.id;
+      writeKbPref(kbs);
       phase = 'upload';
       if (staged.length) {
         const names: string[] = [];
@@ -252,6 +256,7 @@ export function CreateTaskForm({ onCreated, projects = [], contextProject = '' }
             ))}
           </select>
         )}
+        <KbPicker value={kbs} onChange={setKbs} />
         <AttachMenu onPick={onAttachKind} />
         {(showRefs || references.length > 0) && (
           <TaskReferencePicker value={references} onChange={setReferences} />

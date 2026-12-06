@@ -1010,7 +1010,8 @@ export class RealAgentExecutor extends AgentExecutor {
     // A chat agent's "worktree" is the whole agent dir (it holds runs/*/codex-home with sign-in tokens): never an allowed root for it.
     // + the Playwright browser's output folder: a screenshot it saved can be shown to the person (show_images) or looked at
     const mediaRoots = opts.chat ? [generatedDir, opts.project.workspaceRoot, this.config.playwrightOutputDir] : [ctx.worktreePath, generatedDir, opts.project.workspaceRoot, this.config.playwrightOutputDir];
-    const kbScope = { projectId: opts.project.id };
+    // the bases connected to this task (or a parent task); none chosen = the global bases and the project's
+    const kbScope = await this.knowledge.scopeForTask({ id: ctx.taskId, projectId: opts.project.id });
     const isAdminChat = Boolean(opts.chat && agentDef?.name === 'admin');
     const adminScope = agentDef?.name === 'admin' && !ctx.discussion ? await this.adminScopeFor(opts.project) : null;
     // Which task's attachments the media tools may open: this task's only — except for the admin (every task's files, secret ones still excluded).

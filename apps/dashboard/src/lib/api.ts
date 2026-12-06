@@ -288,7 +288,7 @@ export interface ProviderInfo {
   name: string;
   /** Upstream family → LiteLLM backend. */
   kind: ProviderKind;
-  /** What the provider is for: chat (agents, chat) or embeddings (knowledge-base vectors; `model` is the embedding model). */
+  /** What the provider is for: chat (agents, chat), embeddings (knowledge-base vectors) or rerank (second pass over search results); for the last two `model` is that model. */
   type: ProviderType;
   baseUrl: string | null;
   /** Optional default model — agents may override with their own. */
@@ -302,7 +302,7 @@ export interface ProviderInfo {
   updatedAt: string;
 }
 
-export type ProviderType = 'chat' | 'embeddings';
+export type ProviderType = 'chat' | 'embeddings' | 'rerank';
 
 export type ProviderInput = {
   kind?: ProviderKind;
@@ -670,6 +670,8 @@ export interface KbInfo {
   embedProvider: string | null;
   embedModel: string | null;
   embedDim: number | null;
+  rerankProvider?: string | null;
+  rerankModel?: string | null;
   agentWrite: boolean;
   /** Kept by the platform (the administrator's reference): read-only. */
   system?: boolean;
@@ -677,6 +679,9 @@ export interface KbInfo {
   chunks: number;
   embedded: number;
   createdAt: string;
+  /** Archived (its project was deleted, or put away by hand): hidden from agents and search until restored. */
+  archivedAt?: string | null;
+  archivedFrom?: string | null;
   /** The project's slug when scoped to a project; null/absent = global. */
   project?: string | null;
 }
@@ -688,6 +693,8 @@ export interface KbInput {
   agentWrite?: boolean;
   embedProvider?: string;
   embedModel?: string;
+  rerankProvider?: string;
+  rerankModel?: string;
   /** Slug of the project to scope the base to; omitted = global. */
   project?: string;
 }
@@ -863,9 +870,11 @@ export const api = {
   transcript: (id: string) => request<TranscriptEvent[]>('GET', `/tasks/${id}/transcript`),
   promoteTask: (id: string) => request<unknown>('POST', `/tasks/${e(id)}/promote`),
   markTaskDone: (id: string, cancelOpenSubtasks = false) => request<unknown>('POST', `/tasks/${e(id)}/done`, { body: { cancelOpenSubtasks } }),
+  getTaskKnowledge: (id: string) => request<{ knowledgeBases: string[] | null }>('GET', `/tasks/${e(id)}/knowledge`),
+  setTaskKnowledge: (id: string, knowledgeBases: string[]) => request<{ knowledgeBases: string[] | null }>('POST', `/tasks/${e(id)}/knowledge`, { body: { knowledgeBases } }),
   startTask: (id: string, attachments?: string[]) => request<Task>('POST', `/tasks/${e(id)}/start`, { body: { attachments } }),
 
-  createTask: (body: { prompt: string; title?: string; agentName?: string; attachments?: string[]; autostart?: boolean; parentId?: string; references?: string[]; project?: string; kind?: 'task' | 'ask' }) =>
+  createTask: (body: { prompt: string; title?: string; agentName?: string; attachments?: string[]; autostart?: boolean; parentId?: string; references?: string[]; project?: string; kind?: 'task' | 'ask'; knowledgeBases?: string[] }) =>
     request<Task>('POST', '/tasks', { body }),
   /** "Save as a decision" from a project's chat: appends to the project's memory/decisions.md. */
   saveDecision: (body: { project?: string; text: string; taskId?: string }) => request<{ ok: boolean; message: string }>('POST', '/workspace/decision', { body }),
@@ -938,8 +947,10 @@ export const api = {
 
   listKb: (project?: ScopeParam) => request<KbInfo[]>('GET', '/knowledge', { query: { project } }),
   createKb: (body: KbInput) => request<KbInfo>('POST', '/knowledge', { body }),
-  updateKb: (name: string, body: Omit<Partial<KbInput>, 'embedProvider' | 'embedModel' | 'project'> & { embedProvider?: string | null; embedModel?: string | null; project?: string | null }) =>
+  updateKb: (name: string, body: Omit<Partial<KbInput>, 'embedProvider' | 'embedModel' | 'rerankProvider' | 'rerankModel' | 'project'> & { embedProvider?: string | null; embedModel?: string | null; rerankProvider?: string | null; rerankModel?: string | null; project?: string | null }) =>
     request<KbInfo>('PATCH', `/knowledge/${e(name)}`, { body }),
+  archiveKb: (name: string) => request<KbInfo>('POST', `/knowledge/${e(name)}/archive`),
+  restoreKb: (name: string, project?: string | null) => request<KbInfo>('POST', `/knowledge/${e(name)}/restore`, { body: { project: project ?? null } }),
   deleteKb: (name: string) => request<{ name: string }>('DELETE', `/knowledge/${e(name)}`),
   listKbDocs: (name: string) => request<KbDoc[]>('GET', `/knowledge/${e(name)}/docs`),
   addKbNote: (name: string, body: { title: string; text: string }) => request<KbAdded>('POST', `/knowledge/${e(name)}/docs/note`, { body }),

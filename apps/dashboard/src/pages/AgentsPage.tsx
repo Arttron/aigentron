@@ -113,7 +113,7 @@ export function AgentsPage() {
         api.listMcp(),
       ]);
       setAgents(a);
-      setProviders(p.filter((x) => x.type !== 'embeddings')); // embeddings providers serve knowledge bases, not agents
+      setProviders(p.filter((x) => x.type !== 'embeddings' && x.type !== 'rerank')); // embeddings providers serve knowledge bases, not agents
       setSkillOptions(sk);
       setMcpOptions(mcp);
     } catch (e) {

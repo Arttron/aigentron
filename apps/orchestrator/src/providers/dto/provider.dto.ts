@@ -1,6 +1,6 @@
 import { IsIn, IsInt, IsOptional, IsString, IsUrl, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
 
-const TYPES = ['chat', 'embeddings'] as const;
+const TYPES = ['chat', 'embeddings', 'rerank'] as const;
 const KINDS = ['anthropic', 'openai', 'deepseek', 'ollama', 'codex'] as const;
 // oauth-token: a CLI-minted subscription token (e.g. `claude setup-token`) —
 // bypasses LiteLLM, see @lds/shared resolveProvider().
